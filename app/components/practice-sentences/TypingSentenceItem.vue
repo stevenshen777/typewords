@@ -17,6 +17,7 @@ import { _nextTick } from '@/core/utils/index.ts'
 import { PracticeArticleWordType, PracticeType } from '@/core/types/enum.ts'
 import type { ArticleWord, Sentence } from '@/core/types/types.ts'
 import { lookupWord } from '@/core/hooks/useWordLookup.ts'
+import { isBackspaceEvent } from '@/core/hooks/event.ts'
 import { VolumeIcon } from '@/base'
 
 interface IProps {
@@ -166,7 +167,7 @@ function finish() {
 // ============ 键盘输入 ============
 
 function onTyping(e: KeyboardEvent) {
-  if (e.code === 'Backspace') {
+  if (isBackspaceEvent(e)) {
     del()
     e.preventDefault()
     return

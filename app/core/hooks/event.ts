@@ -60,6 +60,21 @@ function charToCode(char: string) {
   return CHAR_TO_CODE[char] ?? ''
 }
 
+/** 判断是否为退格键。安卓输入法（如 Gboard）常常只给 key/keyCode，e.code 为空 */
+export function isBackspaceEvent(event: { code?: string; key?: string; keyCode?: number }) {
+  return event.code === 'Backspace' || event.key === 'Backspace' || event.keyCode === 8
+}
+
+// 记录「已经由 keydown 真正当作打字处理掉」的按键。
+// 只有这类按键到达 input 事件时才需要去重；若把未被处理的按键也记下来（例如某些输入法
+// 退格只发 keydown 但 e.code 为空），它自己的 input 事件就会被吞掉，表现为退格失灵。
+const typingHandledKeys = new Set<string>()
+function markTypingHandled(key: string) {
+  if (!key) return
+  typingHandledKeys.add(key)
+  setTimeout(() => typingHandledKeys.delete(key), 60)
+}
+
 function getSelectedText() {
   return window.getSelection().toString().trim()
 }
@@ -93,7 +108,6 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
 
   const add = () => {
     //chrome上，win的事件先触发，safari上input的事件先触发
-    const emitWindowsKeys = new Set()
     const emitInputKeys = new Set()
     const cleanupFns: Array<() => void> = []
     const registerCleanup = (fn: () => void) => cleanupFns.push(fn)
@@ -179,7 +193,7 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
       /** 派发单个字符，并与物理按键事件做去重 */
       const dispatchChar = (char: string) => {
         if (!char) return
-        if (emitWindowsKeys.has(char)) return
+        if (typingHandledKeys.has(char)) return
         emitInputKeys.add(char)
         setTimeout(() => emitInputKeys.delete(char), 30)
         const keyCode =
@@ -269,10 +283,9 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
           return
         }
         if (emitInputKeys.has(e.key)) return
-        // console.log('windowListener', Date.now(), emitInputKeys)
+        // 这里不再预先把按键记入去重集合：是否已处理由 typing 分支调用 markTypingHandled 决定，
+        // 否则输入法私有按键（如 Gboard 的退格，key=Backspace 但 code 为空）会把自己的 input 事件吞掉
         invokeListener(e)
-        emitWindowsKeys.add(e.key)
-        setTimeout(() => emitWindowsKeys.delete(e.key), 30)
       }
 
       hiddenInput.addEventListener('compositionstart', handleCompositionStart)
@@ -398,6 +411,9 @@ export function useStartKeyboardEventListener() {
             e.code === 'Equal' ||
             e.code === 'Semicolon' ||
             e.code === 'Backspace' ||
+            // 安卓输入法的退格常常只给 key/keyCode，e.code 为空，这里一并识别
+            e.key === 'Backspace' ||
+            e.keyCode === 8 ||
             e.code === 'Space' ||
             // || e.code === 'Backquote'
             e.keyCode === 229) &&
@@ -410,6 +426,7 @@ export function useStartKeyboardEventListener() {
             return
           }
           e.preventDefault()
+          markTypingHandled(e.key)
           emitter.emit(EventKey.onTyping, e)
         } else {
           emitter.emit(EventKey.keydown, e)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { BaseButton, Toast, VolumeIcon } from '@/base'
 import { openWordCollectPicker } from '@/core/hooks/useWordCollectPicker.ts'
+import { isBackspaceEvent } from '@/core/hooks/event'
 import { usePlayBeep, usePlayKeyboardAudio, usePlayWordAudio } from '@/core/hooks/sound'
 import QuestionForm from './QuestionForm.vue'
 import Space from './Space.vue'
@@ -399,7 +400,7 @@ const next = () => {
 }
 
 function onTyping(e: KeyboardEvent) {
-  if (e.code === 'Backspace') return del()
+  if (isBackspaceEvent(e)) return del()
   // debugger
   if (!props.article.sections.length) return
   if (isTyping || isEnd) return

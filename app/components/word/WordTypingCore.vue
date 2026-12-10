@@ -8,7 +8,7 @@ import { emitter, EventKey } from '@/core/utils/eventBus.ts'
 import { onUnmounted, watch } from 'vue'
 import Space from '@/components/article/Space.vue'
 import { _nextTick, last } from '@/core/utils'
-import { useOnKeyboardEventListener } from '@/core/hooks/event.ts'
+import { isBackspaceEvent, useOnKeyboardEventListener } from '@/core/hooks/event.ts'
 import { Toast } from '@/base'
 import { usePracticeWordTyping } from '@/core/composables/practice-words/usePracticeWordTyping.ts'
 
@@ -82,7 +82,7 @@ let cursor = $ref({ top: 0, left: 0 })
 const typingWordRef = $ref<HTMLDivElement>()
 
 function onTyping(event: KeyboardEvent) {
-  if (event.code === 'Backspace') {
+  if (isBackspaceEvent(event)) {
     backspace()
     return
   }

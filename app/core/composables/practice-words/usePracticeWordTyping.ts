@@ -150,7 +150,7 @@ export function usePracticeWordTyping(options: PracticeWordTypingOptions) {
   }
 
   function typeCharacter(event: PracticeTypingInput) {
-    if (event.code === 'Backspace') return backspace()
+    if (event.code === 'Backspace' || event.key === 'Backspace') return backspace()
     const target = options.getWord().word
     const settings = options.getSettings()
 
