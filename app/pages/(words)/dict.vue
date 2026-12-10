@@ -862,6 +862,7 @@ defineRender(() => {
 .unit-panel {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 0.5rem;
   padding: 0.5rem 0;
   border-top: 1px solid var(--color-item-border);
@@ -890,7 +891,7 @@ defineRender(() => {
   font-size: 0.85rem;
   border-radius: 999px;
   border: 1px solid var(--color-item-border);
-  color: var(--color-text);
+  color: var(--color-main-text);
   cursor: pointer;
   user-select: none;
   transition: all 0.2s ease;
@@ -902,16 +903,16 @@ defineRender(() => {
   }
 
   &:hover {
-    border-color: var(--color-icon-hightlight);
+    border-color: var(--color-select-bg);
   }
 
   &.active {
-    border-color: var(--color-icon-hightlight);
-    color: var(--color-icon-hightlight);
+    border-color: var(--color-select-bg);
+    color: var(--color-select-bg);
     font-weight: 600;
 
     em {
-      color: var(--color-icon-hightlight);
+      color: var(--color-select-bg);
     }
   }
 }
@@ -929,8 +930,8 @@ defineRender(() => {
   padding: 0.15rem 0.55rem;
   font-size: 0.8rem;
   border-radius: 0.4rem;
-  background: var(--color-item-bg, rgba(127, 127, 127, 0.08));
-  color: var(--color-text);
+  background: var(--color-second);
+  color: var(--color-main-text);
   cursor: pointer;
   user-select: none;
   transition: all 0.2s ease;
@@ -942,11 +943,11 @@ defineRender(() => {
   }
 
   &:hover {
-    color: var(--color-icon-hightlight);
+    color: var(--color-select-bg);
   }
 
   &.active {
-    background: var(--color-icon-hightlight);
+    background: var(--color-select-bg);
     color: #fff;
 
     em {
@@ -1026,8 +1027,8 @@ defineRender(() => {
       }
 
       &.active {
-        color: var(--color-icon-hightlight);
-        border-bottom-color: var(--color-icon-hightlight);
+        color: var(--color-select-bg);
+        border-bottom-color: var(--color-select-bg);
       }
     }
   }
