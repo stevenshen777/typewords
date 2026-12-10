@@ -343,37 +343,47 @@ watch(
   { immediate: true }
 )
 
-/** 单词自动输入完成：读首条例句，然后按空格进入下一个词 */
+/** 单词自动输入完成：读首条例句，句子读完（音频 onEnd）再按空格进入下一个词 */
 function onAutoTyped() {
   if (!runtimeStore.autoStudyRunning) return
   autoAdvancePending = true
   autoAdvanceText = props.word.word
   const sentenceCount = props.word.sentences?.length ?? 0
   const text = autoAdvanceText
+  let advanced = false
 
-  // 朗读首条例句
+  const advance = () => {
+    if (advanced) return
+    if (!autoAdvancePending || props.word.word !== text) return
+    advanced = true
+    const practiceType = props.practiceType
+    typingCoreRef?.confirm()
+    // 默写需要先按空格显示答案，再按一次空格进入下一个词
+    if (practiceType === WordPracticeType.Dictation) {
+      scheduleAuto(() => {
+        if (props.word.word !== text) return
+        typingCoreRef?.confirm()
+      }, 900)
+    }
+  }
+
+  if (!sentenceCount) {
+    // 没有例句：短暂停顿后直接推进
+    scheduleAuto(advance, 700)
+    return
+  }
+
+  // 朗读首条例句，音频播完立刻推进（长句不会被截断，短句不用等满固定时长）
   scheduleAuto(() => {
     if (props.word.word !== text) return
-    if (sentenceCount) wordMetaPanelRef?.playSentence(0, { highlight: true })
+    wordMetaPanelRef?.playSentence(0, {
+      highlight: true,
+      onEnd: () => scheduleAuto(advance, 320, false),
+    })
   }, 240)
 
-  // 等例句读完再按空格推进；朗读时长固定，不随速度缩短，避免被截断
-  scheduleAuto(
-    () => {
-      if (!autoAdvancePending || props.word.word !== text) return
-      const practiceType = props.practiceType
-      typingCoreRef?.confirm()
-      // 默写需要先按空格显示答案，再按一次空格进入下一个词
-      if (practiceType === WordPracticeType.Dictation) {
-        scheduleAuto(() => {
-          if (props.word.word !== text) return
-          typingCoreRef?.confirm()
-        }, 900)
-      }
-    },
-    sentenceCount ? 3600 : 700,
-    false
-  )
+  // 兜底：音源全部失败或系统静音时，也不能卡住，超时后照常推进
+  scheduleAuto(advance, 12000, false)
 }
 
 // 单词或阶段切换后，上一轮尚未执行的推进作废

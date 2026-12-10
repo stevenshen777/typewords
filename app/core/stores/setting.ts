@@ -65,6 +65,8 @@ export interface SettingState {
   autoPlayFirstSentence: boolean // 单词发音结束后自动播放首条例句
   autoStudy: boolean // 自动学习（练习页显示自动学习按钮，默认关闭）
   autoStudySpeed: number // 自动学习速度倍率（0.5 ~ 3，越大越快）
+  ttsSource: string // 例句/短语朗读音源：auto=自动轮换，youdao/baidu/sogou/google/custom/system
+  ttsCustomUrl: string // 自定义音源地址模板，用 {text} 代表要朗读的文本
 
   fsrsEasyLimit: number // 小于等于fsrsEasyLimit的卡片会评估为Easy
   fsrsGoodLimit: number // 小于等于fsrsEasyLimit且小于等于fsrsHardLimit的卡片会评估为Good
@@ -139,6 +141,8 @@ export const getDefaultSettingState = (): SettingState => ({
   autoPlayFirstSentence: true,
   autoStudy: false,
   autoStudySpeed: 1,
+  ttsSource: 'auto',
+  ttsCustomUrl: '',
   fsrsEasyLimit: 0,
   fsrsGoodLimit: 3,
   fsrsHardLimit: 6,

@@ -84,9 +84,13 @@ function playTtsWithGuide(text: string, onEnd?: () => void) {
   })
 }
 
-function playSentence(index: number, options?: { highlight?: boolean }) {
+function playSentence(index: number, options?: { highlight?: boolean; onEnd?: () => void }) {
   const text = props.word.sentences?.[index]?.c
-  if (!text) return
+  if (!text) {
+    // 没有例句时也要回调，避免调用方（自动学习）一直等不到结束
+    options?.onEnd?.()
+    return
+  }
   const wordKey = props.word.word
   const highlight = options?.highlight ?? false
   if (highlight) highlightedSentenceIndex = index
@@ -94,6 +98,7 @@ function playSentence(index: number, options?: { highlight?: boolean }) {
     if (props.word.word === wordKey && highlight && highlightedSentenceIndex === index) {
       highlightedSentenceIndex = -1
     }
+    options?.onEnd?.()
   })
 }
 

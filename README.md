@@ -100,7 +100,7 @@ git reset --hard <本次精简 commit>        # 从基线再前进回精简后
 2. 单个词的节奏：自动朗读单词 → 逐字自动输入（含多词短语，如 `starter unit` 的空格）→ 自动朗读第一条例句 → 自动按空格进入下一个词。听写、默写阶段自动补空格（默写为「空格显示答案 + 空格继续」两次）。
 3. 自测阶段（复习自测、单词测试）自动选中正确答案并继续，无需人工点击。
 4. 学完整组词汇弹出结算后自动重开下一轮（1.6 秒），形成无限循环；随时点「停止自动学习」立即停止。
-5. 速度：设置 → 自动学习速度（0.5x–3x，默认 1x），影响逐字输入间隔与切词停顿；例句朗读等待采用固定时长（3.6 秒），不随速度缩短，避免朗读被截断。
+5. 速度：设置 → 自动学习速度（0.5x–3x，默认 1x），影响逐字输入间隔与切词停顿；例句朗读改为「音频播完即推进」（`onEnd` 回调），长句不会被截断，短句也不用干等；另设 12 秒安全超时，音源全挂时仍会继续。
 
 运行期间程序会临时接管并随后恢复这些设置（不写入用户配置）：单词发音（强制开）、自动切换下一个单词（强制关，节奏由自动学习控制）、练习例句打字（强制关，改为朗读首句）、单词循环次数（强制 1）。在 APK 精简版里没有设置入口，因此该功能默认不可见。
 
@@ -120,6 +120,41 @@ git reset --hard <本次精简 commit>        # 从基线再前进回精简后
 git tag                                            # 自动学习前基线：before-autostudy-20261210
 git reset --hard before-autostudy-20261210         # 回滚自动学习功能
 git reset --hard autostudy-web-20261210            # 再前进回本次改动
+```
+
+### 2026-12-10 例句朗读多音源（网页端）
+
+**问题**：例句朗读原先只用浏览器内置 `speechSynthesis`，在没有语音包的环境（精简系统、部分 Chromium 内核、WebView）里 `getVoices()` 返回空，且 `onvoiceschanged` 不触发，Promise 永不 resolve，于是 `speak()` 根本不执行——表现为「第一条例句没有声音」。
+
+**改造**：
+
+1. 朗读改为「在线音源优先 + 系统语音兜底」，APK 与网页端共用同一套逻辑，不再依赖本机语音包。
+2. 多平台轮换：有道 `dict.youdao.com/dictvoice`、百度 `fanyi.baidu.com/gettts`、搜狗 `fanyi.sogou.com/reventondc/synthesis`、谷歌 `translate.google.com/translate_tts`；单次最多试 3 个，失败自动降级到下一个。
+3. 健康度记忆：音源失败进 10 分钟冷却（内存 Map），成功记入 `localStorage.tw_tts_ok_sources`；自动模式只在「成功过的音源」之间轮换（游标 `tw_tts_rotate_cursor`），一次都没成功过时按「有道 → 百度 → 搜狗 → 谷歌」的国内可达性顺序来，避免每个平台都等超时。
+4. 单个音源判定失败：触发 `error`、`play()` 被拒，或 2.2 秒内没进入 `playing`。全链路失败才退回系统语音；系统语音再没有就直接按「播完」处理，不卡流程。
+5. 修掉 `getVoicesAsync()` 永不 resolve 的隐患：加 900ms 超时兜底。
+6. 设置新增两项（设置 → 音效设置 → 例句发音）：
+   - **例句朗读音源**：自动轮换（默认）/ 有道 / 百度 / 搜狗 / 谷歌 / 自定义镜像地址 / 浏览器系统语音
+   - **自定义音源地址**：URL 模板，用 `{text}` 占位，例如 `https://your-mirror.com/tts?text={text}`；留空回退在线默认音源
+   - 另有「试听当前音源」直接验证是否出声；「TTS 声色」仅在系统语音兜底时生效。
+
+实测（当前网络）：有道 `dictvoice` 返回 `audio/mpeg` 且可播放（示例句 3.336s）；百度 `gettts`、搜狗 `synthesis`、百度 `text2audio` 均请求失败；谷歌超时（国内不可达）；微软 Edge 的 `wss://speech.platform.bing.com/...` 因浏览器无法自定义 header 而 403。因此默认顺序把有道放第一位。
+
+实现文件：
+
+- `app/core/hooks/sound.ts`：`TTS_REMOTE_PROVIDERS`、`buildTtsQueue`（轮换/冷却/成功记忆）、`tryRemoteAudio`、`speakSystem`、`getVoicesAsync` 超时兜底
+- `app/core/stores/setting.ts`：`ttsSource`、`ttsCustomUrl`
+- `app/components/setting/SoundSetting.vue`：音源选择、自定义 URL、试听按钮
+- `app/components/word/WordMetaPanel.vue`：`playSentence(index, { onEnd })` 透传结束回调
+- `app/components/word/TypeWord.vue`：自动学习按例句音频 `onEnd` 推进 + 12 秒安全超时
+- `i18n/locales/*.json`：新增音源相关文案（13 个语种）
+
+版本记录与回滚：
+
+```powershell
+git tag                                            # 本次改造前基线：before-tts-source-20261210
+git reset --hard before-tts-source-20261210        # 回滚到只用浏览器语音的版本
+git reset --hard tts-source-20261210               # 再前进回多音源版本
 ```
 
 ## Project Introduction

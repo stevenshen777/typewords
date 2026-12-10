@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Option, Select, Slider, Switch, VolumeIcon } from '@/base'
+import { Option, Select, Slider, Switch, VolumeIcon, BaseInput } from '@/base'
 import SettingItem from './SettingItem.vue'
 import SoundMasterControl from './SoundMasterControl.vue'
 import { useSettingStore } from '@/core/stores/setting.ts'
 import { ENV, SoundFileOptions } from '@/core/config/env.ts'
-import { getBrowserKey, getAudioFileUrl, usePlayAudio } from '@/core/hooks/sound.ts'
+import { getBrowserKey, getAudioFileUrl, usePlayAudio, useTTsPlayAudio } from '@/core/hooks/sound.ts'
 import {
   useSoundMasterSettings,
   SOUND_VOLUME_ITEMS,
@@ -65,6 +65,16 @@ const currentTtsVoice = computed({
 })
 
 const exampleText = 'How are you? I am fine, thank you. And you?'
+
+// ---- 例句朗读音源（在线音源优先，多平台轮换） ----
+const ttsPlayAudio = useTTsPlayAudio()
+
+function previewTtsSource() {
+  ttsPlayAudio(exampleText, {
+    volume: settingStore.sentenceSoundVolume / 100,
+    rate: settingStore.sentenceSoundSpeed,
+  })
+}
 
 function previewTtsVoice(voiceName: string) {
   if (typeof speechSynthesis === 'undefined') return
@@ -134,6 +144,28 @@ function previewTtsVoice(voiceName: string) {
     <SettingItem v-if="showSpeedSubsInSections" :title="$t('sentence_speed')">
       <Slider v-model="settingStore.sentenceSoundSpeed" :step="0.1" :min="0.5" :max="3" showText showValue />
     </SettingItem>
+    <!-- 例句朗读音源：在线音源优先，多平台轮换 -->
+    <SettingItem :title="$t('tts_source_setting_title')" :desc="$t('tts_source_setting_desc')">
+      <Select v-model="settingStore.ttsSource" class="w-50!">
+        <Option :value="'auto'" :label="$t('tts_source_auto')" />
+        <Option :value="'youdao'" :label="$t('tts_source_youdao')" />
+        <Option :value="'baidu'" :label="$t('tts_source_baidu')" />
+        <Option :value="'sogou'" :label="$t('tts_source_sogou')" />
+        <Option :value="'google'" :label="$t('tts_source_google')" />
+        <Option :value="'custom'" :label="$t('tts_source_custom')" />
+        <Option :value="'system'" :label="$t('tts_source_system')" />
+      </Select>
+    </SettingItem>
+    <SettingItem
+      v-if="settingStore.ttsSource === 'custom'"
+      :title="$t('tts_custom_url_title')"
+      :desc="$t('tts_custom_url_desc')"
+    >
+      <BaseInput v-model="settingStore.ttsCustomUrl" class="w-80!" placeholder="https://...?text={text}" />
+    </SettingItem>
+    <SettingItem :title="$t('tts_source_preview')">
+      <VolumeIcon :time="120" @click="previewTtsSource" />
+    </SettingItem>
     <SettingItem :title="$t('tts_voice_setting_title')" :desc="$t('tts_voice_setting_desc')">
       <Select
         :key="ttsSelectKey"
@@ -152,7 +184,7 @@ function previewTtsVoice(voiceName: string) {
       </Select>
     </SettingItem>
     <div>{{ $t('tts_voice_preview_sentence') }}{{ exampleText }}</div>
-    <div v-if="!currentTtsVoice" class="text-sm text-orange-500 mt-1 mb-2">
+    <div v-if="settingStore.ttsSource === 'system' && !currentTtsVoice" class="text-sm text-orange-500 mt-1 mb-2">
       {{ $t('tts_no_voice_warning') }}
     </div>
 

@@ -154,9 +154,6 @@ let cachedTtsAudio: HTMLAudioElement | null = null
 let wordPlaybackGeneration = 0
 let ttsPlaybackGeneration = 0
 
-// APK 内 WebView 不提供可用的 speechSynthesis 声色，例句/短语改用在线发音接口
-const isApkBuild = typeof __IS_APK__ !== 'undefined' && __IS_APK__
-
 function getCachedWordAudio(): HTMLAudioElement | null {
   if (!cachedWordAudio && typeof Audio !== 'undefined') {
     cachedWordAudio = new Audio()
@@ -253,11 +250,22 @@ export function usePlayWordAudio() {
 }
 
 function getVoicesAsync() {
-  return new Promise(resolve => {
+  return new Promise<SpeechSynthesisVoice[]>(resolve => {
+    if (typeof speechSynthesis === 'undefined') return resolve([])
     const voices = speechSynthesis.getVoices()
     if (voices.length) return resolve(voices)
 
+    // 部分浏览器（无语音包）永远不会触发 onvoiceschanged，必须超时兜底，否则会一直不出声
+    let done = false
+    const timer = setTimeout(() => {
+      if (done) return
+      done = true
+      resolve(speechSynthesis.getVoices())
+    }, 900)
     speechSynthesis.onvoiceschanged = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
       resolve(speechSynthesis.getVoices())
     }
   })
@@ -271,72 +279,291 @@ export interface TTsPlayOptions {
   onEnd?: () => void
 }
 
+// ============ 例句/短语朗读音源（多平台轮换） ============
+// 浏览器内置 speechSynthesis 在部分环境（无语音包、精简版系统）完全无声，
+// 因此网页端与 APK 统一改为「在线音源优先 + 系统语音兜底」，
+// 并按可用性在多个免费平台之间轮换，避免单一平台限流。
+export type TtsRemoteId = 'youdao' | 'baidu' | 'sogou' | 'google'
+
+interface TtsRemoteProvider {
+  id: TtsRemoteId
+  label: string
+  /** 单次请求最大字符数，超出则跳过该音源 */
+  maxChars?: number
+  build: (text: string, opts: { type: 1 | 2; lang: string; spd: number }) => string
+}
+
+export const TTS_REMOTE_PROVIDERS: TtsRemoteProvider[] = [
+  {
+    id: 'youdao',
+    label: '有道',
+    build: (text, o) => `${PronunciationApi}${encodeURIComponent(text)}&type=${o.type}`,
+  },
+  {
+    id: 'baidu',
+    label: '百度',
+    maxChars: 600,
+    build: (text, o) =>
+      `https://fanyi.baidu.com/gettts?lan=${o.lang}&text=${encodeURIComponent(text)}&spd=${o.spd}&source=web`,
+  },
+  {
+    id: 'sogou',
+    label: '搜狗',
+    maxChars: 600,
+    build: (text, o) =>
+      `https://fanyi.sogou.com/reventondc/synthesis?text=${encodeURIComponent(text)}&speed=${o.spd}&lang=${o.lang}&from=translateweb&speaker=6`,
+  },
+  {
+    id: 'google',
+    label: '谷歌',
+    maxChars: 180,
+    build: (text, o) =>
+      `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${o.lang}&ttsspeed=${o.spd}&q=${encodeURIComponent(text)}`,
+  },
+]
+
+/** 音源失败冷却（毫秒）：失败后 10 分钟内不再优先尝试 */
+const TTS_FAIL_COOLDOWN = 10 * 60 * 1000
+const ttsFailUntil = new Map<string, number>()
+/** 轮换游标，持久化到 localStorage，避免每次刷新都从同一个音源开始 */
+const TTS_CURSOR_KEY = 'tw_tts_rotate_cursor'
+/** 曾经成功出声的音源，持久化，用来把轮换限制在「确实能用」的平台之间 */
+const TTS_OK_KEY = 'tw_tts_ok_sources'
+/** 首次使用时的静态优先顺序：按国内可达性从高到低 */
+const TTS_DEFAULT_ORDER: TtsRemoteId[] = ['youdao', 'baidu', 'sogou', 'google']
+
+function readTtsCursor() {
+  try {
+    return Number(localStorage.getItem(TTS_CURSOR_KEY) ?? '0') || 0
+  } catch {
+    return 0
+  }
+}
+
+function writeTtsCursor(value: number) {
+  try {
+    localStorage.setItem(TTS_CURSOR_KEY, String(value))
+  } catch {
+    // ignore
+  }
+}
+
+function readTtsOkSources(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(TTS_OK_KEY) ?? '[]')
+    return Array.isArray(list) ? list.filter(v => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function markTtsFail(id: string) {
+  ttsFailUntil.set(id, Date.now() + TTS_FAIL_COOLDOWN)
+}
+
+function markTtsOk(id: string) {
+  ttsFailUntil.delete(id)
+  if (id === 'custom') return
+  const list = readTtsOkSources()
+  if (list.includes(id)) return
+  try {
+    localStorage.setItem(TTS_OK_KEY, JSON.stringify([...list, id]))
+  } catch {
+    // ignore
+  }
+}
+
+/** 按设置与健康度生成候选音源顺序，最后追加系统语音兜底 */
+function buildTtsQueue(text: string, settingStore: ReturnType<typeof useSettingStore>): string[] {
+  const source = settingStore.ttsSource || 'auto'
+  if (source === 'system') return ['system']
+
+  const now = Date.now()
+  const healthy = TTS_REMOTE_PROVIDERS.filter(
+    p => (ttsFailUntil.get(p.id) ?? 0) < now && (!p.maxChars || text.length <= p.maxChars)
+  ).map(p => p.id)
+
+  if (source === 'custom') {
+    if (settingStore.ttsCustomUrl?.trim()) return ['custom', ...healthy, 'system']
+    return [...healthy, 'system']
+  }
+  if (source !== 'auto') {
+    const others = healthy.filter(id => id !== source)
+    return [source, ...others, 'system']
+  }
+
+  // 自动模式：优先在「曾经成功过」的音源之间轮换；一次都没成功过则按静态优先级来，
+  // 避免每个平台都等一遍超时（首句要等十几秒才出声）。
+  const okSet = readTtsOkSources()
+  const okHealthy = healthy.filter(id => okSet.includes(id))
+  const pool = okHealthy.length
+    ? okHealthy
+    : healthy.length
+      ? healthy
+      : TTS_DEFAULT_ORDER.filter(id => TTS_REMOTE_PROVIDERS.some(p => p.id === id))
+  const ordered = pool.length === 1 ? pool : (() => {
+    const start = readTtsCursor() % pool.length
+    writeTtsCursor((start + 1) % pool.length)
+    return [...pool.slice(start), ...pool.slice(0, start)]
+  })()
+  const rest = TTS_REMOTE_PROVIDERS.map(p => p.id).filter(id => !ordered.includes(id))
+  return [...ordered, ...rest, 'system']
+}
+
+function buildCustomTtsUrl(text: string, settingStore: ReturnType<typeof useSettingStore>) {
+  const template = settingStore.ttsCustomUrl?.trim()
+  if (!template) return ''
+  return template.includes('{text}')
+    ? template.replace('{text}', encodeURIComponent(text))
+    : template + encodeURIComponent(text)
+}
+
 export function useTTsPlayAudio() {
   const settingStore = useSettingStore()
 
-  /**
-   * APK 内使用在线发音接口播放句子/短语：
-   * 与单词发音同源（有道 dictvoice），不依赖 WebView 的系统 TTS 支持
-   */
-  function playRemote(text: string, options: TTsPlayOptions) {
-    const audio = getCachedTtsAudio()
-    if (!audio) return
-    const generation = ++ttsPlaybackGeneration
+  function getTtsRequestOptions() {
+    return {
+      type: (settingStore.soundType === 'uk' ? 1 : 2) as 1 | 2,
+      lang: settingStore.soundType === 'uk' ? 'en-GB' : 'en-US',
+      spd: Math.min(Math.max(Math.round((settingStore.sentenceSoundSpeed || 1) * 3), 1), 9),
+    }
+  }
+
+  function speakSystem(
+    text: string,
+    options: TTsPlayOptions,
+    generation: number,
+    onEnd: () => void,
+    onFail: () => void
+  ) {
+    if (typeof speechSynthesis === 'undefined') return onFail()
+    const rate = options.rate ?? settingStore.sentenceSoundSpeed
+    const volume = options.volume ?? settingStore.sentenceSoundVolume / 100
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      onEnd()
+    }
+    getVoicesAsync().then((voices: SpeechSynthesisVoice[]) => {
+      if (generation !== ttsPlaybackGeneration) return
+      if (!Array.isArray(voices) || !voices.length) return onFail()
+      speechSynthesis.cancel()
+      const msg = new SpeechSynthesisUtterance(text)
+      msg.rate = rate
+      msg.volume = volume
+      msg.pitch = options.pitch ?? 1
+      msg.lang = options.lang ?? 'en-US'
+      msg.onend = finish
+      msg.onerror = () => (done ? undefined : onFail())
+      const browserKey = getBrowserKey()
+      const savedVoiceName = settingStore?.ttsVoiceMap?.find(v => v.key === browserKey)?.voice
+      const savedVoice = savedVoiceName ? voices.find(v => v.name === savedVoiceName) : undefined
+      if (savedVoice) {
+        msg.voice = savedVoice
+      } else {
+        const enVoices = voices.filter(v => v.lang?.toLowerCase().startsWith('en'))
+        if (enVoices.length) {
+          msg.voice = enVoices.find(v => v.name.includes('US') || v.name.includes('Emma')) ?? enVoices[0]
+        }
+      }
+      speechSynthesis.speak(msg)
+    })
+  }
+
+  function tryRemoteAudio(
+    audio: HTMLAudioElement,
+    id: string,
+    url: string,
+    options: TTsPlayOptions,
+    generation: number,
+    onEnd: () => void,
+    onFail: () => void
+  ) {
+    audio.onended = null
+    audio.onerror = null
+    audio.onplaying = null
     audio.pause()
+    audio.currentTime = 0
+
+    let settled = false
+    let started = false
+    // 2200ms 内没有真正开始播放（被墙、返回非音频、限流）就换下一个音源
+    const guard = setTimeout(() => {
+      if (settled || started) return
+      settled = true
+      audio.onended = null
+      audio.onerror = null
+      audio.onplaying = null
+      audio.pause()
+      markTtsFail(id)
+      onFail()
+    }, 2200)
+
+    audio.onplaying = () => {
+      if (started) return
+      started = true
+      clearTimeout(guard)
+      markTtsOk(id)
+    }
     audio.onended = () => {
       if (generation !== ttsPlaybackGeneration) return
-      options.onEnd?.()
+      if (!started) {
+        markTtsFail(id)
+        onFail()
+        return
+      }
+      onEnd()
     }
     audio.onerror = () => {
-      if (generation !== ttsPlaybackGeneration) return
-      options.onEnd?.()
+      if (settled || started) return
+      settled = true
+      clearTimeout(guard)
+      markTtsFail(id)
+      onFail()
     }
-    const type = settingStore.soundType === 'uk' ? 1 : 2
-    audio.src = `${PronunciationApi}${encodeURIComponent(text)}&type=${type}`
-    audio.volume = options.volume ?? settingStore.wordSoundVolume / 100
-    audio.playbackRate = options.rate ?? settingStore.wordSoundSpeed
+
+    audio.src = url
+    audio.volume = options.volume ?? settingStore.sentenceSoundVolume / 100
+    audio.playbackRate = Math.min(Math.max(options.rate ?? settingStore.sentenceSoundSpeed ?? 1, 0.5), 3)
     void audio.play().catch(() => {
-      if (generation !== ttsPlaybackGeneration) return
-      options.onEnd?.()
+      // 自动播放被拦截或音源不可用：立刻换下一个音源，不要干等
+      if (settled || started) return
+      settled = true
+      clearTimeout(guard)
+      markTtsFail(id)
+      onFail()
     })
   }
 
   function play(text: string, options: TTsPlayOptions = {}) {
     if (!text) return
-    if (isApkBuild) {
-      playRemote(text, options)
-      return
-    }
-    if (typeof speechSynthesis === 'undefined') return
+    const audio = getCachedTtsAudio()
+    if (!audio) return
     const generation = ++ttsPlaybackGeneration
-    speechSynthesis.cancel() // 防止 Chrome 队列卡死
-    let msg = new SpeechSynthesisUtterance(text)
-    msg.rate = options.rate ?? settingStore.wordSoundSpeed
-    msg.volume = options.volume ?? settingStore.wordSoundVolume / 100
-    msg.pitch = options.pitch ?? 1
-    msg.lang = options.lang ?? 'en-US'
-    msg.onend = () => options.onEnd?.()
-    msg.onerror = () => options.onEnd?.()
-    getVoicesAsync().then((voices: any[]) => {
+    const queue = buildTtsQueue(text, settingStore)
+    const requestOptions = getTtsRequestOptions()
+    let cursor = 0
+    let ended = false
+    const finish = () => {
+      if (ended) return
+      ended = true
       if (generation !== ttsPlaybackGeneration) return
-      // 优先使用用户在当前浏览器配置的声色
-      const browserKey = getBrowserKey()
-      const savedVoiceName = settingStore?.ttsVoiceMap?.find(v => v.key === browserKey)?.voice
-      if (savedVoiceName) {
-        const savedVoice = voices.find(v => v.name === savedVoiceName)
-        if (savedVoice) {
-          msg.voice = savedVoice
-          speechSynthesis.speak(msg)
-          return
-        }
-      }
-      // 回退：优先找 Emma / US，否则取第一个英文声色
-      let voiceList = voices.filter(v => v.lang === 'en-US')
-      if (voiceList && voiceList.length) {
-        msg.voice = voiceList.find(v => v.name.includes('US') || v.name.includes('Emma')) ?? voiceList[0]
-      }
-      speechSynthesis.speak(msg)
-    })
+      options.onEnd?.()
+    }
+    const next = () => {
+      if (generation !== ttsPlaybackGeneration) return
+      if (cursor >= queue.length) return finish()
+      const id = queue[cursor++]
+      if (id === 'system') return speakSystem(text, options, generation, finish, next)
+      const url =
+        id === 'custom'
+          ? buildCustomTtsUrl(text, settingStore)
+          : (TTS_REMOTE_PROVIDERS.find(p => p.id === id)?.build(text, requestOptions) ?? '')
+      if (!url) return next()
+      tryRemoteAudio(audio, id, url, options, generation, finish, next)
+    }
+    next()
   }
 
   return play
