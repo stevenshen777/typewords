@@ -12,6 +12,8 @@ export interface RuntimeState {
   isNew: boolean
   isError: boolean
   globalLoading: boolean
+  /** 自动学习是否正在运行（由练习页的自动学习按钮控制，不持久化） */
+  autoStudyRunning: boolean
 }
 
 export const useRuntimeStore = defineStore('runtime', {
@@ -26,6 +28,7 @@ export const useRuntimeStore = defineStore('runtime', {
       isNew: false,
       isError: false,
       globalLoading: false,
+      autoStudyRunning: false,
     }
   },
   actions: {

@@ -482,6 +482,55 @@ function randomWrite() {
   session.randomWrite()
 }
 
+// ============ 自动学习 ============
+function toggleAutoStudy() {
+  if (runtimeStore.autoStudyRunning) {
+    runtimeStore.autoStudyRunning = false
+    Toast.info('已停止自动学习')
+    return
+  }
+  runtimeStore.autoStudyRunning = true
+  Toast.info('自动学习中：读单词 → 自动输入 → 读例句 → 下一个词', { duration: 3000 })
+}
+
+// 学完整组词汇结算后，自动开始下一轮，实现长时间无限循环
+let autoLoopTimer: ReturnType<typeof setTimeout> | null = null
+function clearAutoLoopTimer() {
+  if (autoLoopTimer) clearTimeout(autoLoopTimer)
+  autoLoopTimer = null
+}
+
+watch(
+  [() => isComplete, () => settling],
+  ([complete, isSettling]) => {
+    clearAutoLoopTimer()
+    if (!complete || isSettling) return
+    if (!runtimeStore.autoStudyRunning) return
+    autoLoopTimer = setTimeout(async () => {
+      autoLoopTimer = null
+      if (!runtimeStore.autoStudyRunning) return
+      isComplete = false
+      await repeat()
+    }, 1600)
+  },
+  { immediate: false }
+)
+
+// 设置里关闭自动学习功能时，立即停止运行
+watch(
+  () => settingStore.autoStudy,
+  enabled => {
+    if (!enabled && runtimeStore.autoStudyRunning) {
+      runtimeStore.autoStudyRunning = false
+    }
+  }
+)
+
+onUnmounted(() => {
+  clearAutoLoopTimer()
+  runtimeStore.autoStudyRunning = false
+})
+
 watch(isIniting, n => {
   if (!n) {
     watchRefList = [
@@ -575,6 +624,17 @@ useEvents([
             @toggle-simple="session.toggleWordSimpleForCurrent"
           />
         </div>
+
+        <!-- 自动学习开关：需在「设置 → 单词设置 → 自动学习」中开启 -->
+        <button
+          v-if="settingStore.autoStudy && !isQuickMarkWordList"
+          class="auto-study-btn"
+          :class="{ 'is-running': runtimeStore.autoStudyRunning }"
+          @click="toggleAutoStudy"
+        >
+          <span class="dot"></span>
+          {{ runtimeStore.autoStudyRunning ? '停止自动学习' : '自动学习' }}
+        </button>
       </div>
     </template>
     <template v-slot:panel>
@@ -685,5 +745,59 @@ useEvents([
   top: 0.8rem;
   z-index: 1;
   height: calc(100% - 1.5rem);
+}
+
+.auto-study-btn {
+  position: fixed;
+  right: 1.2rem;
+  bottom: 5rem;
+  z-index: 1000;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 1.1rem;
+  border-radius: 999px;
+  font-size: 0.95rem;
+  color: #fff;
+  cursor: pointer;
+  background: var(--color-select-bg, #0c8ce9);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  transition:
+    transform 0.15s ease,
+    opacity 0.15s ease;
+
+  &:hover {
+    opacity: 0.9;
+  }
+
+  &:active {
+    transform: scale(0.97);
+  }
+
+  .dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: #fff;
+    opacity: 0.85;
+  }
+
+  &.is-running {
+    background: #e5484d;
+
+    .dot {
+      animation: auto-study-blink 1s ease-in-out infinite;
+    }
+  }
+}
+
+@keyframes auto-study-blink {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 </style>

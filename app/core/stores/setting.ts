@@ -63,6 +63,8 @@ export interface SettingState {
   ignoreSymbol: boolean // 过滤符号
   practiceSentence: boolean // 练习例句
   autoPlayFirstSentence: boolean // 单词发音结束后自动播放首条例句
+  autoStudy: boolean // 自动学习（练习页显示自动学习按钮，默认关闭）
+  autoStudySpeed: number // 自动学习速度倍率（0.5 ~ 3，越大越快）
 
   fsrsEasyLimit: number // 小于等于fsrsEasyLimit的卡片会评估为Easy
   fsrsGoodLimit: number // 小于等于fsrsEasyLimit且小于等于fsrsHardLimit的卡片会评估为Good
@@ -135,6 +137,8 @@ export const getDefaultSettingState = (): SettingState => ({
   ignoreSymbol: true,
   practiceSentence: false,
   autoPlayFirstSentence: true,
+  autoStudy: false,
+  autoStudySpeed: 1,
   fsrsEasyLimit: 0,
   fsrsGoodLimit: 3,
   fsrsHardLimit: 6,

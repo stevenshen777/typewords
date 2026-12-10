@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, toRaw } from 'vue'
+import { onMounted, onUnmounted, toRaw, watch } from 'vue'
 import { BaseButton, BaseIcon, BasePage, Toast, VolumeIcon } from '@/base'
 import { useRoute, useRouter } from 'vue-router'
 import { useBaseStore } from '@/core/stores/base.ts'
@@ -110,6 +110,13 @@ function next() {
   submitted = false
   selectedIndex = -1
   if (index + 1 >= testWords.length) {
+    // 自动学习中：测试到底后从头再来，形成循环
+    if (runtimeStore.autoStudyRunning) {
+      index = 0
+      buildCurrentQuestion()
+      if (settingStore.wordSound) playCurrentWord(false)
+      return
+    }
     nav('/words')
     return
   }
@@ -134,7 +141,63 @@ useEvents([
   [ShortcutKey.PlayWordPronunciation, () => playCurrentWord()],
 ])
 
+// ============ 自动学习（自动测试） ============
 const settingStore = useSettingStore()
+
+function getAutoStudySpeed() {
+  const speed = Number(settingStore.autoStudySpeed) || 1
+  return Math.min(Math.max(speed, 0.4), 4)
+}
+
+let autoStudyTimers: ReturnType<typeof setTimeout>[] = []
+function clearAutoTimers() {
+  autoStudyTimers.forEach(timer => clearTimeout(timer))
+  autoStudyTimers = []
+}
+
+function scheduleAuto(fn: () => void, ms: number) {
+  const timer = setTimeout(
+    () => {
+      autoStudyTimers = autoStudyTimers.filter(v => v !== timer)
+      if (!runtimeStore.autoStudyRunning) return
+      fn()
+    },
+    Math.max(16, Math.round(ms / getAutoStudySpeed()))
+  )
+  autoStudyTimers.push(timer)
+}
+
+function scheduleAutoAnswer() {
+  clearAutoTimers()
+  if (!runtimeStore.autoStudyRunning) return
+  if (!question) return
+  scheduleAuto(() => {
+    if (!question || submitted) return
+    select(question.correctIndex)
+    scheduleAuto(() => {
+      if (!submitted) return
+      next()
+    }, 1100)
+  }, 1500)
+}
+
+function toggleAutoStudy() {
+  if (runtimeStore.autoStudyRunning) {
+    runtimeStore.autoStudyRunning = false
+    clearAutoTimers()
+    Toast.info('已停止自动测试')
+    return
+  }
+  runtimeStore.autoStudyRunning = true
+  Toast.info('自动测试中：自动选择正确答案并进入下一题', { duration: 3000 })
+}
+
+watch([() => question, () => runtimeStore.autoStudyRunning], scheduleAutoAnswer)
+
+onUnmounted(() => {
+  clearAutoTimers()
+  runtimeStore.autoStudyRunning = false
+})
 
 let aShortcutKey = settingStore.shortcutKeyMap[ShortcutKey.ChooseA]
 let bShortcutKey = settingStore.shortcutKeyMap[ShortcutKey.ChooseB]
@@ -217,6 +280,12 @@ onUnmounted(closeWordCollectPicker)
         <div class="mt-6 flex">
           <BaseButton type="primary" @click="next">继续测试[{{ nextShortcutKey }}]</BaseButton>
           <BaseButton type="info" @click="end">结束</BaseButton>
+          <BaseButton
+            v-if="settingStore.autoStudy"
+            :type="runtimeStore.autoStudyRunning ? 'orange' : 'primary'"
+            @click="toggleAutoStudy"
+            >{{ runtimeStore.autoStudyRunning ? '停止自动测试' : '自动测试' }}</BaseButton
+          >
         </div>
       </div>
     </div>

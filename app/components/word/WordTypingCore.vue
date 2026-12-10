@@ -5,12 +5,13 @@ import { WordPlayTrigger, WordPracticeType } from '@/core/types/enum.ts'
 import { useSettingStore } from '@/core/stores/setting.ts'
 import { resetActiveWordPlayCount, usePlayBeep, usePlayCorrect, usePlayKeyboardAudio } from '@/core/hooks/sound.ts'
 import { emitter, EventKey } from '@/core/utils/eventBus.ts'
-import { onUnmounted, watch } from 'vue'
+import { onUnmounted, watch, nextTick } from 'vue'
 import Space from '@/components/word/Space.vue'
 import { _nextTick, last } from '@/core/utils'
 import { isBackspaceEvent, useOnKeyboardEventListener } from '@/core/hooks/event.ts'
 import { Toast } from '@/base'
 import { usePracticeWordTyping } from '@/core/composables/practice-words/usePracticeWordTyping.ts'
+import { useRuntimeStore } from '@/core/stores/runtime.ts'
 
 interface IProps {
   word: Word
@@ -36,9 +37,12 @@ const emit = defineEmits<{
   complete: []
   wrong: []
   play: [trigger: WordPlayTrigger]
+  /** 自动学习：当前单词已自动输入完成，等待外层决定何时按空格继续 */
+  autoTyped: []
 }>()
 
 const settingStore = useSettingStore()
+const runtimeStore = useRuntimeStore()
 const playBeep = usePlayBeep()
 const playCorrect = usePlayCorrect()
 const playKeyboardAudio = usePlayKeyboardAudio()
@@ -72,6 +76,7 @@ const {
   isWordCorrect,
   typeCharacter,
   backspace,
+  confirm,
   reset,
   setWordTestResult,
   clearDeferredTimers,
@@ -155,9 +160,90 @@ watch(
 
 onUnmounted(deactivate)
 
+// ============ 自动学习：驱动逐字键入 ============
+// 自动学习由练习页按钮控制（runtimeStore.autoStudyRunning）。
+// 单词朗读由 reset 时的 onPlay 负责；本处只负责逐字输入，完成后交给 TypeWord 决定读例句与按空格推进。
+let autoTimer: ReturnType<typeof setTimeout> | null = null
+let autoToken = 0
+
+function stopAutoTyping() {
+  autoToken++
+  if (autoTimer) clearTimeout(autoTimer)
+  autoTimer = null
+}
+
+function getAutoStudySpeed() {
+  const speed = Number(settingStore.autoStudySpeed) || 1
+  return Math.min(Math.max(speed, 0.4), 4)
+}
+
+function autoDelay(ms: number, token: number) {
+  return new Promise<boolean>(resolve => {
+    autoTimer = setTimeout(
+      () => {
+        autoTimer = null
+        resolve(token === autoToken)
+      },
+      Math.max(30, Math.round(ms / getAutoStudySpeed()))
+    )
+  })
+}
+
+function autoKeyCode(char: string) {
+  if (char === ' ') return 'Space'
+  if (/[a-z]/i.test(char)) return 'Key' + char.toUpperCase()
+  if (/[0-9]/.test(char)) return 'Digit' + char
+  return ''
+}
+
+async function runAutoTyping() {
+  const token = ++autoToken
+  if (autoTimer) clearTimeout(autoTimer)
+  autoTimer = null
+  const running = () => token === autoToken && runtimeStore.autoStudyRunning && props.active
+  if (!running()) return
+  // 自测阶段由 WordIdentifyPanel 自动作答，这里不键入（否则会被判为“直接拼写”）
+  if (props.practiceType === WordPracticeType.Identify) return
+
+  const targetText = props.word.word
+  // 留出单词发音的时间
+  if (!(await autoDelay(1200, token)) || !running() || props.word.word !== targetText) return
+
+  // 从已输入位置继续，避免重试时重复输入前面的字母
+  const restText = targetText.slice(input.value.length)
+  for (const char of restText) {
+    if (!running() || props.word.word !== targetText) return
+    if (isWordCorrect.value || inputLock.value) break
+    typeCharacter({
+      key: char,
+      code: autoKeyCode(char),
+      shiftKey: char !== char.toLowerCase(),
+    })
+    if (isWordCorrect.value) break
+    if (!(await autoDelay(210, token)) || !running() || props.word.word !== targetText) return
+  }
+
+  if (!(await autoDelay(220, token)) || !running() || props.word.word !== targetText) return
+  if (isWordCorrect.value) emit('autoTyped')
+}
+
+watch(
+  [() => props.word.word, () => props.practiceType, () => props.active, () => runtimeStore.autoStudyRunning],
+  () => {
+    stopAutoTyping()
+    if (!runtimeStore.autoStudyRunning) return
+    nextTick(() => void runAutoTyping())
+  },
+  { immediate: true, flush: 'post' }
+)
+
+onUnmounted(stopAutoTyping)
+
 defineExpose({
   isWordRight: () => isWordCorrect.value,
   setWordTestResult,
+  confirm,
+  isShowingResult: () => props.showWordResult,
 })
 </script>
 

@@ -92,6 +92,36 @@ git checkout before-cleanup-20261210 -- app/pages/help.vue   # 只恢复某个�
 git reset --hard <本次精简 commit>        # 从基线再前进回精简后
 ```
 
+### 2026-12-10 自动学习（网页端）
+
+练习页新增一键自动学习，全程无人值守，可长时间循环整本词库：
+
+1. 入口：设置 → 单词设置 → 自动学习 → 打开「显示自动学习按钮」（**默认关闭**）。打开后练习页右下角出现「自动学习 / 停止自动学习」悬浮按钮。
+2. 单个词的节奏：自动朗读单词 → 逐字自动输入（含多词短语，如 `starter unit` 的空格）→ 自动朗读第一条例句 → 自动按空格进入下一个词。听写、默写阶段自动补空格（默写为「空格显示答案 + 空格继续」两次）。
+3. 自测阶段（复习自测、单词测试）自动选中正确答案并继续，无需人工点击。
+4. 学完整组词汇弹出结算后自动重开下一轮（1.6 秒），形成无限循环；随时点「停止自动学习」立即停止。
+5. 速度：设置 → 自动学习速度（0.5x–3x，默认 1x），影响逐字输入间隔与切词停顿；例句朗读等待采用固定时长（3.6 秒），不随速度缩短，避免朗读被截断。
+
+运行期间程序会临时接管并随后恢复这些设置（不写入用户配置）：单词发音（强制开）、自动切换下一个单词（强制关，节奏由自动学习控制）、练习例句打字（强制关，改为朗读首句）、单词循环次数（强制 1）。在 APK 精简版里没有设置入口，因此该功能默认不可见。
+
+实现文件：
+
+- `app/core/stores/setting.ts`：`autoStudy`、`autoStudySpeed` 设置项与默认值
+- `app/core/stores/runtime.ts`：`autoStudyRunning` 运行态（不持久化）
+- `app/components/word/WordTypingCore.vue`：逐字自动输入（直接驱动 `usePracticeWordTyping.typeCharacter`），完成后抛 `autoTyped`
+- `app/components/word/TypeWord.vue`：读例句、按空格推进、自测答对后继续；运行期间临时设置覆盖
+- `app/components/word/WordIdentifyPanel.vue`：自测自动选中正确答案
+- `app/pages/(words)/practice-words/[id].vue`：自动学习按钮 + 结算后自动重开（无限循环）
+- `app/pages/(words)/words-test/[id].vue`：单词测试自动作答、自动下一题、到底自动从头再来
+
+版本记录与回滚：
+
+```powershell
+git tag                                            # 自动学习前基线：before-autostudy-20261210
+git reset --hard before-autostudy-20261210         # 回滚自动学习功能
+git reset --hard autostudy-web-20261210            # 再前进回本次改动
+```
+
 ## Project Introduction
 
 

@@ -16,6 +16,8 @@ import { BaseButton, Switch, ToastComponent, Tooltip } from '@/base'
 import TranslationList from '@/components/word/TranslationList.vue'
 import { useI18n } from 'vue-i18n'
 import { useBaseStore } from '@/core/stores/base.ts'
+import { useRuntimeStore } from '@/core/stores/runtime.ts'
+import { onUnmounted, watch } from 'vue'
 
 const { t: $t } = useI18n()
 
@@ -40,6 +42,7 @@ const emit = defineEmits<{
 
 const store = useBaseStore()
 const settingStore = useSettingStore()
+const runtimeStore = useRuntimeStore()
 let completeSelect = $ref(false)
 let selectIndex = $ref(-1)
 
@@ -82,6 +85,37 @@ useEventsByWatch(
   ],
   () => settingStore.showWordQuestion
 )
+
+// ============ 自动学习：自动选中正确答案 ============
+let autoTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearAutoTimer() {
+  if (autoTimer) clearTimeout(autoTimer)
+  autoTimer = null
+}
+
+function scheduleAutoSelect() {
+  clearAutoTimer()
+  if (!runtimeStore.autoStudyRunning) return
+  if (!props.question?.candidates?.length) return
+  const speed = Math.min(Math.max(Number(settingStore.autoStudySpeed) || 1, 0.4), 4)
+  const currentWord = props.word
+  autoTimer = setTimeout(
+    () => {
+      autoTimer = null
+      if (!runtimeStore.autoStudyRunning || completeSelect) return
+      if (props.word !== currentWord || !props.question) return
+      select(null as unknown as MouseEvent, props.question.correctIndex)
+    },
+    Math.max(200, Math.round(1400 / speed))
+  )
+}
+
+watch([() => props.word, () => runtimeStore.autoStudyRunning, () => props.question], scheduleAutoSelect, {
+  immediate: true,
+})
+
+onUnmounted(clearAutoTimer)
 
 const text = $computed(() => {
   if (!completeSelect) {

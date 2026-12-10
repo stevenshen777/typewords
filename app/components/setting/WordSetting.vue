@@ -92,6 +92,31 @@ const settingStore = useSettingStore()
       <span class="ml-4">{{ $t('milliseconds') }}</span>
     </SettingItem>
 
+    <!--          自动学习-->
+    <div class="line"></div>
+    <SettingItem
+      mainTitle="自动学习"
+      desc="开启后，练习页右下角出现「自动学习」按钮：自动读单词 → 自动逐字输入 → 自动读首条例句 → 自动进入下一个词，并自动完成自测，循环整本词库。"
+    />
+    <SettingItem title="显示自动学习按钮" desc="默认关闭。关闭后练习页不显示自动学习入口">
+      <Switch v-model="settingStore.autoStudy" />
+    </SettingItem>
+    <SettingItem
+      v-if="settingStore.autoStudy"
+      title="自动学习速度"
+      desc="数值越大越快：影响逐字输入间隔与切词等待；例句朗读时长固定，避免被截断"
+    >
+      <Slider
+        :min="0.5"
+        :max="3"
+        :step="0.1"
+        v-model="settingStore.autoStudySpeed"
+        showText
+        showValue
+        unit="x"
+      />
+    </SettingItem>
+
     <!--          字体设置-->
     <div class="line"></div>
     <SettingItem :mainTitle="$t('font_setting')" />

@@ -18,10 +18,11 @@ import { getDefaultWord } from '@/core/types/func.ts'
 import { ShortcutKey, WordPlayTrigger, WordPracticeType } from '@/core/types/enum.ts'
 import { useBaseStore } from '@/core/stores/base.ts'
 import { useSettingStore } from '@/core/stores/setting.ts'
+import { useRuntimeStore } from '@/core/stores/runtime.ts'
 import { usePlayWordAudio } from '@/core/hooks/sound.ts'
 import { useInjectedDisplayPolicy } from '@/core/composables/practice-words/usePracticeDisplayPolicy.ts'
 import { EventKey, useEvents } from '@/core/utils/eventBus.ts'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import WordLookupPopover from '@/components/word/WordLookupPopover.vue'
 import { BaseButton, BaseIcon, Textarea, Toast, ToastComponent, Tooltip, VolumeIcon } from '@/base'
 import { useI18n } from 'vue-i18n'
@@ -63,6 +64,7 @@ const emit = defineEmits<{
 }>()
 
 const settingStore = useSettingStore()
+const runtimeStore = useRuntimeStore()
 const store = useBaseStore()
 
 // ============ 音频 ============
@@ -216,6 +218,14 @@ function onAnswerWrong() {
 function onAnswerCorrect() {
   typingCoreRef?.setWordTestResult?.(true, props.word.word)
   emit('know')
+  // 自动学习：自测选对后停顿一下自动按空格进入下一题/下一个单词
+  if (runtimeStore.autoStudyRunning) {
+    const text = props.word.word
+    scheduleAuto(() => {
+      if (props.word.word !== text) return
+      typingCoreRef?.confirm()
+    }, 900)
+  }
 }
 
 function onIdentifyUnknown() {
@@ -257,6 +267,124 @@ const notice = $computed(() => {
     show = true
   }
   return { show, text }
+})
+
+// ============ 自动学习 ============
+// 打字由 WordTypingCore 内部驱动（逐字 typeCharacter），这里负责：
+// 词打完 → 朗读首条例句 → 按空格推进 → 下一个词；自测阶段由面板自动作答后按空格继续。
+let autoStudyTimers: ReturnType<typeof setTimeout>[] = []
+/** 当前单词是否还在等待「按空格推进」，避免重复推进跳到下一个词 */
+let autoAdvancePending = false
+let autoAdvanceText = ''
+let autoSettingsBackup: null | {
+  wordSound: boolean
+  autoNextWord: boolean
+  practiceSentence: boolean
+  autoPlayFirstSentence: boolean
+  repeatCount: number
+} = null
+
+function getAutoStudySpeed() {
+  const speed = Number(settingStore.autoStudySpeed) || 1
+  return Math.min(Math.max(speed, 0.4), 4)
+}
+
+function clearAutoTimers() {
+  autoStudyTimers.forEach(timer => clearTimeout(timer))
+  autoStudyTimers = []
+}
+
+function scheduleAuto(fn: () => void, ms: number, scale = true) {
+  const timer = setTimeout(
+    () => {
+      autoStudyTimers = autoStudyTimers.filter(v => v !== timer)
+      if (!runtimeStore.autoStudyRunning) return
+      fn()
+    },
+    Math.max(16, Math.round(scale ? ms / getAutoStudySpeed() : ms))
+  )
+  autoStudyTimers.push(timer)
+}
+
+function applyAutoStudySettings() {
+  if (autoSettingsBackup) return
+  autoSettingsBackup = {
+    wordSound: settingStore.wordSound,
+    autoNextWord: settingStore.autoNextWord,
+    practiceSentence: settingStore.practiceSentence,
+    autoPlayFirstSentence: settingStore.autoPlayFirstSentence,
+    repeatCount: settingStore.repeatCount,
+  }
+  // 自动学习必须读单词；推进节奏由自动学习控制；例句改为打字结束后朗读
+  settingStore.wordSound = true
+  settingStore.autoNextWord = false
+  settingStore.practiceSentence = false
+  settingStore.autoPlayFirstSentence = false
+  settingStore.repeatCount = 1
+}
+
+function restoreAutoStudySettings() {
+  if (!autoSettingsBackup) return
+  settingStore.wordSound = autoSettingsBackup.wordSound
+  settingStore.autoNextWord = autoSettingsBackup.autoNextWord
+  settingStore.practiceSentence = autoSettingsBackup.practiceSentence
+  settingStore.autoPlayFirstSentence = autoSettingsBackup.autoPlayFirstSentence
+  settingStore.repeatCount = autoSettingsBackup.repeatCount
+  autoSettingsBackup = null
+}
+
+watch(
+  () => runtimeStore.autoStudyRunning,
+  running => {
+    clearAutoTimers()
+    if (running) applyAutoStudySettings()
+    else restoreAutoStudySettings()
+  },
+  { immediate: true }
+)
+
+/** 单词自动输入完成：读首条例句，然后按空格进入下一个词 */
+function onAutoTyped() {
+  if (!runtimeStore.autoStudyRunning) return
+  autoAdvancePending = true
+  autoAdvanceText = props.word.word
+  const sentenceCount = props.word.sentences?.length ?? 0
+  const text = autoAdvanceText
+
+  // 朗读首条例句
+  scheduleAuto(() => {
+    if (props.word.word !== text) return
+    if (sentenceCount) wordMetaPanelRef?.playSentence(0, { highlight: true })
+  }, 240)
+
+  // 等例句读完再按空格推进；朗读时长固定，不随速度缩短，避免被截断
+  scheduleAuto(
+    () => {
+      if (!autoAdvancePending || props.word.word !== text) return
+      const practiceType = props.practiceType
+      typingCoreRef?.confirm()
+      // 默写需要先按空格显示答案，再按一次空格进入下一个词
+      if (practiceType === WordPracticeType.Dictation) {
+        scheduleAuto(() => {
+          if (props.word.word !== text) return
+          typingCoreRef?.confirm()
+        }, 900)
+      }
+    },
+    sentenceCount ? 3600 : 700,
+    false
+  )
+}
+
+// 单词或阶段切换后，上一轮尚未执行的推进作废
+watch([() => props.word.word, () => props.phaseKey, () => props.practiceType], () => {
+  autoAdvancePending = false
+  clearAutoTimers()
+})
+
+onUnmounted(() => {
+  clearAutoTimers()
+  restoreAutoStudySettings()
 })
 
 // ============ 重置：单词切换时 reset identify / note 状态 ============
@@ -362,6 +490,7 @@ useEvents([
             :wordFontSize="settingStore.fontSize.wordForeignFontSize"
             @play="playWord"
             @complete="onTypingCoreComplete"
+            @autoTyped="onAutoTyped"
             @wrong="onTypingCoreWrong"
           />
         </div>
