@@ -151,7 +151,8 @@ function cancelSearch() {
   getData()
 }
 
-async function getData() {
+async function getData(resetPage = false) {
+  if (resetPage) params.pageNo = 1
   if (props.request) {
     loading2 = true
     let { list, total } = await props.request(params)

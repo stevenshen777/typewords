@@ -36,6 +36,8 @@ export type Word = {
     t: string //title
     d: string //desc
   }[]
+  /** 教材册次+单元标签（如 `七册上 Unit 1`、`高中必修1-Unit 1`），用于按单元组织学习任务 */
+  unit?: string[]
 }
 export type TranslateLanguageType = 'en' | 'zh-CN' | 'ja' | 'de' | 'common' | ''
 export type LanguageType = 'en' | 'ja' | 'de' | 'code'

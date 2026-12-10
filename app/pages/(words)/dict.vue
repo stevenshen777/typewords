@@ -39,6 +39,7 @@ import {
   useNav,
 } from '@/core/utils'
 import { getPracticeWordCacheLocal } from '@/core/utils/cache.ts'
+import { buildWordUnitBooks, getWordsByUnit } from '@/core/utils/word-unit.ts'
 import saveAs from 'file-saver'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -448,10 +449,69 @@ async function exportJsonData() {
 
 const dict = $computed(() => runtimeStore.editDict)
 
+// —— 教材分册 / 单元（初中、高中词库带 unit 标签）——
+let activeBook = $ref('')
+let activeUnit = $ref('')
+
+const unitBooks = $computed(() => buildWordUnitBooks(allList))
+const activeBookGroup = $computed(() => unitBooks.find(v => v.book === activeBook) ?? unitBooks[0] ?? null)
+const activeBookUnits = $computed(() => activeBookGroup?.units ?? [])
+const activeUnitItem = $computed(() => activeBookUnits.find(v => v.label === activeUnit) ?? null)
+const activeUnitTitle = $computed(() =>
+  activeUnitItem && activeBookGroup ? `${activeBookGroup.bookLabel} ${activeUnitItem.title}` : ''
+)
+
+watch(unitBooks, books => {
+  if (!books.length) {
+    activeBook = ''
+    activeUnit = ''
+    return
+  }
+  if (!books.some(v => v.book === activeBook)) {
+    activeBook = books[0].book
+    activeUnit = ''
+  }
+})
+
+function selectBook(book: string) {
+  if (book === activeBook) return
+  activeBook = book
+  activeUnit = ''
+  tableRef.value?.getData?.(true)
+}
+
+function selectUnit(label: string) {
+  activeUnit = label === activeUnit ? '' : label
+  tableRef.value?.getData?.(true)
+}
+
+/** 按当前选中单元开始练习：任务词表就是该单元的全部词条，不影响整册顺序学习进度 */
+async function startUnitPractice() {
+  if (!activeUnit) return
+  const source = runtimeStore.editDict.words?.length ? runtimeStore.editDict.words : allList
+  const words = getWordsByUnit(source, activeUnit)
+  if (!words.length) return Toast.warning('本单元没有单词')
+  if (![WordPracticeMode.Free, WordPracticeMode.System].includes(settingStore.wordPracticeMode)) {
+    settingStore.wordPracticeMode = WordPracticeMode.System
+  }
+  studyLoading = true
+  try {
+    const cache = await getPracticeWordCacheLocal()
+    if (cache) {
+      flushStatToStore((cache as any)?.statStoreData)
+      await wordPersistence.clear()
+    }
+    await base.changeDict(runtimeStore.editDict)
+    nav('practice-words/' + store.sdict.id, {}, { taskWords: { new: words, review: [] } })
+  } finally {
+    studyLoading = false
+  }
+}
+
 //获取本地单词列表
 function getLocalList({ pageNo, pageSize, searchKey }) {
-  let list = allList
-  let total = allList.length
+  let list = activeUnit ? getWordsByUnit(allList, activeUnit) : allList
+  let total = list.length
   if (searchKey.trim()) {
     list = allList.filter(v => v.word.toLowerCase().includes(searchKey.trim().toLowerCase()))
     total = list.length
@@ -529,6 +589,48 @@ defineRender(() => {
               </div>
               <div class="line my-3"></div>
             </>
+          )}
+
+          {unitBooks.length > 0 && (
+            <div class="unit-panel">
+              <div class="unit-books">
+                <span class="unit-panel-title">教材单元</span>
+                {unitBooks.map(group => (
+                  <div
+                    class={`unit-book ${group.book === activeBook ? 'active' : ''}`}
+                    onClick={() => selectBook(group.book)}
+                  >
+                    {group.bookLabel}
+                    <em>{group.count}</em>
+                  </div>
+                ))}
+              </div>
+              <div class="unit-units">
+                <div class={`unit-chip ${!activeUnit ? 'active' : ''}`} onClick={() => selectUnit('')}>
+                  全部
+                </div>
+                {activeBookUnits.map(unit => (
+                  <div
+                    class={`unit-chip ${unit.label === activeUnit ? 'active' : ''}`}
+                    onClick={() => selectUnit(unit.label)}
+                    title={unit.label}
+                  >
+                    {unit.title}
+                    <em>{unit.count}</em>
+                  </div>
+                ))}
+              </div>
+              {activeUnitItem && (
+                <div class="unit-action">
+                  <span class="unit-action-tip">
+                    当前：{activeUnitTitle}（{activeUnitItem.count} 词）
+                  </span>
+                  <BaseButton loading={studyLoading || loading} onClick={startUnitPractice}>
+                    学习本单元
+                  </BaseButton>
+                </div>
+              )}
+            </div>
           )}
 
           {/* 移动端标签页导航 */}
@@ -754,6 +856,115 @@ defineRender(() => {
 
 .tab-navigation {
   display: none; // 默认隐藏，移动端显示
+}
+
+/* 教材分册 / 单元 */
+.unit-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--color-item-border);
+  border-bottom: 1px solid var(--color-item-border);
+}
+
+.unit-panel-title {
+  font-size: 0.85rem;
+  color: var(--color-sub-text);
+  white-space: nowrap;
+  margin-right: 0.25rem;
+}
+
+.unit-books {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.unit-book {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-item-border);
+  color: var(--color-text);
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.2s ease;
+
+  em {
+    font-style: normal;
+    font-size: 0.72rem;
+    color: var(--color-sub-text);
+  }
+
+  &:hover {
+    border-color: var(--color-icon-hightlight);
+  }
+
+  &.active {
+    border-color: var(--color-icon-hightlight);
+    color: var(--color-icon-hightlight);
+    font-weight: 600;
+
+    em {
+      color: var(--color-icon-hightlight);
+    }
+  }
+}
+
+.unit-units {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.unit-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.8rem;
+  border-radius: 0.4rem;
+  background: var(--color-item-bg, rgba(127, 127, 127, 0.08));
+  color: var(--color-text);
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.2s ease;
+
+  em {
+    font-style: normal;
+    font-size: 0.7rem;
+    color: var(--color-sub-text);
+  }
+
+  &:hover {
+    color: var(--color-icon-hightlight);
+  }
+
+  &.active {
+    background: var(--color-icon-hightlight);
+    color: #fff;
+
+    em {
+      color: rgba(255, 255, 255, 0.85);
+    }
+  }
+}
+
+.unit-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+
+  .unit-action-tip {
+    font-size: 0.82rem;
+    color: var(--color-sub-text);
+  }
 }
 
 .mobile-hidden {
