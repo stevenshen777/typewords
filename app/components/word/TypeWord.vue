@@ -348,6 +348,8 @@ watch(
 // 这里补一次“按空格”，等价于用户手动按空格继续，避免自动学习永久停在某个词上。
 let autoNudgeTimer: ReturnType<typeof setTimeout> | null = null
 let autoNudgeSecondTimer: ReturnType<typeof setTimeout> | null = null
+/** 当前词自动输入完成的时刻，用于判断「是不是真停了」，避免回到前台时把还在读的例句掐断 */
+let autoTypedAt = 0
 
 function clearAutoNudge() {
   if (autoNudgeTimer) clearTimeout(autoNudgeTimer)
@@ -391,6 +393,7 @@ function onAutoTyped() {
   if (!runtimeStore.autoStudyRunning) return
   autoAdvancePending = true
   autoAdvanceText = props.word.word
+  autoTypedAt = Date.now()
   const sentenceCount = props.word.sentences?.length ?? 0
   const text = autoAdvanceText
   let advanced = false
@@ -441,13 +444,15 @@ watch([() => props.word.word, () => props.phaseKey, () => props.practiceType], (
   clearAutoNudge()
 })
 
-/** 从后台切回前台：当前词已经输入完却没推进时立刻补一次 */
+/** 从后台切回前台：当前词已经输入完却迟迟没推进时立刻补一次（还在读例句就不打断） */
 function onAutoStudyVisibilityChange() {
   if (document.hidden || !runtimeStore.autoStudyRunning) return
   const text = props.word.word
   setTimeout(() => {
     if (document.hidden || !runtimeStore.autoStudyRunning || props.word.word !== text) return
-    if (autoAdvancePending || typingCoreRef?.isWordRight()) nudgeAdvance(text)
+    if (!autoAdvancePending || !typingCoreRef?.isWordRight()) return
+    if (Date.now() - autoTypedAt < 4000) return
+    nudgeAdvance(text)
   }, 600)
 }
 
