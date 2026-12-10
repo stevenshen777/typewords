@@ -157,6 +157,34 @@ git reset --hard before-tts-source-20261210        # 回滚到只用浏览器语
 git reset --hard tts-source-20261210               # 再前进回多音源版本
 ```
 
+### 2026-12-10 自动学习循环范围（分组 / 单元 / 全册）
+
+原来自动学习只会「练完这一组 → 再把这一组从头练一遍」，学到教材末尾就一直原地打转。现在结算后按「循环范围」推进：
+
+1. 设置 → 单词设置 → 自动学习 → 新增「循环范围」下拉，三档：
+   - **分组循环**（默认）：当前这一组练完，再从头练同一组。
+   - **单元循环**：本组练完接着学本单元下一组；本单元学完回到该单元开头。适用于初中/高中这类带 `unit` 标签的教材词库，其他词库没有单元信息时自动按全册循环走。
+   - **全册循环**：一组接一组学到整本结束，再回到第 1 组。
+2. 随机练习没有分组/单元概念，三种范围下都仍然是「重学当前这一批」。
+3. 循环判定抽成纯函数 `app/core/utils/auto-study-loop.ts`（`findUnitRange` / `decideAutoLoop`），配 `scripts/check-auto-loop.ts` 自检：`node --experimental-strip-types scripts/check-auto-loop.ts`。实测初中词库 2368 词共 47 个连续单元段（第 1 段 0–12，七册上 Unit 1 = 28–56），三档范围的判定全部通过。
+4. 单元范围按词序**连续段**取（左右扩展遇到缺口即停），避免跨单元复现词把范围拉到很远、导致「单元循环」实际变成全册狂奔。
+5. 修掉一个会让循环彻底卡住的问题：结算时要等两帧渲染再做统计/持久化，而 `requestAnimationFrame` 在后台标签页、无头/自动化环境里不触发，导致结算永远停在「结算中」、`settling` 一直为 true，循环守卫直接拦掉推进。现在改成双 rAF + 120ms 超时兜底（`waitTwoFrames`）。
+
+实现文件：
+
+- `app/core/stores/setting.ts`：`autoStudyLoopMode`（`group` / `unit` / `dict`，默认 `group`）
+- `app/core/utils/auto-study-loop.ts`：单元连续段查找 + 三档循环决策
+- `app/core/composables/practice-words/usePracticeWordSession.ts`：`createTaskFromIndex(index)` 从任意词序开一批
+- `app/pages/(words)/practice-words/[id].vue`：`getCurrentUnitRange` / `initDataFromIndex` / `autoNextGroup` / `autoAdvanceStudy`，结算后按决策推进；`waitTwoFrames` 兜底
+- `app/components/setting/WordSetting.vue`：循环范围 Select（分组/单元/全册）
+
+版本记录与回滚：
+
+```powershell
+git reset --hard before-auto-loop-20261210         # 回滚到只按组循环
+git reset --hard auto-loop-20261210                # 再前进回三档循环
+```
+
 ## Project Introduction
 
 

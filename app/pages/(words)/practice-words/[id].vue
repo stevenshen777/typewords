@@ -38,6 +38,7 @@ import { createStudyTask } from '@/core/composables/practice-words/study-task.ts
 import PrevAndNextWord from '@/components/word/PrevAndNextWord.vue'
 import type { PracticeNotifier } from '@/core/composables/practice-words/practice-flow-types.ts'
 import { usePracticeWordSession } from '@/core/composables/practice-words/usePracticeWordSession.ts'
+import { decideAutoLoop, findBatchAnchorIndex, findUnitRange } from '@/core/utils/auto-study-loop.ts'
 
 const settingStore = useSettingStore()
 const runtimeStore = useRuntimeStore()
@@ -334,6 +335,20 @@ function resetSameWordAfterViewUpdate(previousWord: Word) {
   })
 }
 
+/** 等待两帧绘制；rAF 不触发（后台标签页/无头环境）时按超时兜底，避免结算卡死 */
+function waitTwoFrames(timeout = 120) {
+  return new Promise<void>(resolve => {
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    requestAnimationFrame(() => requestAnimationFrame(done))
+    setTimeout(done, timeout)
+  })
+}
+
 // 显隐与阶段同步由 Registry applyPhase 负责（Phase 2）
 async function complete() {
   if (!isComplete) {
@@ -347,8 +362,9 @@ async function complete() {
 
     // 先让结算弹框及“结算中”状态完成渲染，再执行统计、FSRS 和持久化。
     // 仅 nextTick 会在浏览器绘制前继续执行微任务；双 rAF 确保至少完成一帧绘制。
+    // 后台标签页/无头环境下 rAF 可能不触发，加超时兜底，避免结算永久卡在中途。
     await nextTick()
-    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    await waitTwoFrames(120)
 
     try {
       session.settleLocalPractice()
@@ -493,11 +509,77 @@ function toggleAutoStudy() {
   Toast.info('自动学习中：读单词 → 自动输入 → 读例句 → 下一个词', { duration: 3000 })
 }
 
-// 学完整组词汇结算后，自动开始下一轮，实现长时间无限循环
+// 学完整组词汇结算后，按设置的「循环范围」决定下一轮，实现长时间无限循环
 let autoLoopTimer: ReturnType<typeof setTimeout> | null = null
 function clearAutoLoopTimer() {
   if (autoLoopTimer) clearTimeout(autoLoopTimer)
   autoLoopTimer = null
+}
+
+/** 当前批次所属教材单元在词库中的词序范围；词库没有 unit 信息时返回 null */
+function getCurrentUnitRange(): { start: number; end: number } | null {
+  const words = store.sdict.words
+  const anchor = findBatchAnchorIndex(words, data.words as Word[], store.sdict.lastLearnIndex)
+  return findUnitRange(words, anchor)
+}
+
+async function initDataFromIndex(index: number) {
+  const previousWord = word
+  wordPersistence.clear()
+  const temp = session.createTaskFromIndex(index)
+  if (!temp.new.length && !temp.review.length) {
+    Toast.warning('当前没有可学习的单词')
+    return
+  }
+  await initData(temp)
+  resetSameWordAfterViewUpdate(previousWord)
+}
+
+/** 结算后进入下一组；返回是否真的有可学单词（已结算，不再重复推进进度） */
+async function autoNextGroup(): Promise<boolean> {
+  const previousWord = word
+  wordPersistence.clear()
+  const temp = session.createNextTask(true)
+  if (!temp.new.length && !temp.review.length) return false
+  await initData(temp)
+  resetSameWordAfterViewUpdate(previousWord)
+  return true
+}
+
+/** 结算后按循环范围推进：分组循环 / 单元循环 / 全册循环 */
+async function autoAdvanceStudy() {
+  const sdict = store.sdict
+  const range = getCurrentUnitRange()
+  const action = decideAutoLoop({
+    mode: settingStore.autoStudyLoopMode,
+    isRandomPractice: settingStore.wordPracticeMode === WordPracticeMode.Shuffle,
+    lastLearnIndex: sdict.lastLearnIndex,
+    dictLength: sdict.length,
+    dictComplete: sdict.complete,
+    unitRange: range,
+  })
+
+  if (action.type === 'repeat') {
+    if (import.meta.dev) console.info('[auto-loop] repeat', { mode: settingStore.autoStudyLoopMode, range })
+    await repeat()
+    return
+  }
+  if (action.type === 'start-at') {
+    if (import.meta.dev) console.info('[auto-loop] start-at', { index: action.index, reason: action.reason, mode: settingStore.autoStudyLoopMode, range })
+    await initDataFromIndex(action.index)
+    return
+  }
+  if (import.meta.dev) {
+    console.info('[auto-loop] next-group', {
+      mode: settingStore.autoStudyLoopMode,
+      lastLearnIndex: sdict.lastLearnIndex,
+      complete: sdict.complete,
+      range,
+    })
+  }
+  // 进入下一组；取不到词说明已到尽头，回到单元开头（无单元信息则回第 1 组）
+  const ok = await autoNextGroup()
+  if (!ok) await initDataFromIndex(range?.start ?? 0)
 }
 
 watch(
@@ -510,7 +592,7 @@ watch(
       autoLoopTimer = null
       if (!runtimeStore.autoStudyRunning) return
       isComplete = false
-      await repeat()
+      await autoAdvanceStudy()
     }, 1600)
   },
   { immediate: false }

@@ -318,6 +318,15 @@ export function usePracticeWordSession(options: PracticeWordSessionOptions) {
     return createStudyTask().taskWords
   }
 
+  /** 从指定词序位置重新开始（单元循环/全册循环回到起点时使用） */
+  function createTaskFromIndex(index: number): TaskWords {
+    const total = store.sdict.length || store.sdict.words.length
+    store.sdict.lastLearnIndex = Math.max(0, Math.min(Math.floor(index), total))
+    // 回到起点意味着要继续学，必须解除「整本已学完」标记
+    store.sdict.complete = false
+    return createStudyTask().taskWords
+  }
+
   return {
     nav,
     currentWord,
@@ -343,5 +352,6 @@ export function usePracticeWordSession(options: PracticeWordSessionOptions) {
     createRepeatTask,
     createNextTask,
     createTaskFromGroup,
+    createTaskFromIndex,
   }
 }

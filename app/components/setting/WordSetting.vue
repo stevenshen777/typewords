@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { InputNumber, Slider, Switch, Radio, RadioGroup } from '@/base'
+import { InputNumber, Slider, Switch, Radio, RadioGroup, Select, Option } from '@/base'
 import SettingItem from './SettingItem.vue'
 import { useSettingStore } from '@/core/stores/setting.ts'
 import { IdentifyMethod } from '@/core/types'
@@ -96,7 +96,7 @@ const settingStore = useSettingStore()
     <div class="line"></div>
     <SettingItem
       mainTitle="自动学习"
-      desc="开启后，练习页右下角出现「自动学习」按钮：自动读单词 → 自动逐字输入 → 自动读首条例句 → 自动进入下一个词，并自动完成自测，循环整本词库。"
+      desc="开启后，练习页右下角出现「自动学习」按钮：自动读单词 → 自动逐字输入 → 自动读首条例句 → 自动进入下一个词，并自动完成自测，按下方「循环范围」无限循环。"
     />
     <SettingItem title="显示自动学习按钮" desc="默认关闭。关闭后练习页不显示自动学习入口">
       <Switch v-model="settingStore.autoStudy" />
@@ -115,6 +115,17 @@ const settingStore = useSettingStore()
         showValue
         unit="x"
       />
+    </SettingItem>
+    <SettingItem
+      v-if="settingStore.autoStudy"
+      title="循环范围"
+      desc="分组循环：当前这一组练完再从头练同一组；单元循环：本组练完接着学本单元下一组，本单元学完回到单元开头；全册循环：一组接一组学到整本结束，再从头开始。教材词库（初中/高中）有单元信息，其他词库自动按全册循环。随机练习模式下始终重学当前一批。"
+    >
+      <Select v-model="settingStore.autoStudyLoopMode" class="w-50!">
+        <Option value="group" label="分组循环" />
+        <Option value="unit" label="单元循环" />
+        <Option value="dict" label="全册循环" />
+      </Select>
     </SettingItem>
 
     <!--          字体设置-->
