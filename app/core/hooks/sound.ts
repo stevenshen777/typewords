@@ -507,7 +507,11 @@ export function useTTsPlayAudio() {
       markTtsOk(id)
     }
     audio.onended = () => {
-      if (generation !== ttsPlaybackGeneration) return
+      if (generation !== ttsPlaybackGeneration) {
+        // 播放权已被新的朗读接管：这一段按结束处理，别让调用方挂在等待里
+        onEnd()
+        return
+      }
       if (!started) {
         markTtsFail(id)
         onFail()
@@ -537,9 +541,10 @@ export function useTTsPlayAudio() {
   }
 
   function play(text: string, options: TTsPlayOptions = {}) {
-    if (!text) return
+    // 没有文本或拿不到音频元素时也要回调结束，否则调用方（自动学习例句推进）会永远等下去
+    if (!text) return options.onEnd?.()
     const audio = getCachedTtsAudio()
-    if (!audio) return
+    if (!audio) return options.onEnd?.()
     const generation = ++ttsPlaybackGeneration
     const queue = buildTtsQueue(text, settingStore)
     const requestOptions = getTtsRequestOptions()
@@ -548,11 +553,11 @@ export function useTTsPlayAudio() {
     const finish = () => {
       if (ended) return
       ended = true
-      if (generation !== ttsPlaybackGeneration) return
+      // 即使播放权已被新的朗读接管，也必须回调结束；否则调用方（自动学习读例句后推进）会一直等下去
       options.onEnd?.()
     }
     const next = () => {
-      if (generation !== ttsPlaybackGeneration) return
+      if (generation !== ttsPlaybackGeneration) return finish()
       if (cursor >= queue.length) return finish()
       const id = queue[cursor++]
       if (id === 'system') return speakSystem(text, options, generation, finish, next)

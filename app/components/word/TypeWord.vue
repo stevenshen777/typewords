@@ -343,6 +343,49 @@ watch(
   { immediate: true }
 )
 
+// ============ 自动学习：推进兜底 ============
+// 单词已经输入完成，但推进链（例句 onEnd、定时器）被单词/阶段切换清掉或回调丢失时，
+// 这里补一次“按空格”，等价于用户手动按空格继续，避免自动学习永久停在某个词上。
+let autoNudgeTimer: ReturnType<typeof setTimeout> | null = null
+let autoNudgeSecondTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearAutoNudge() {
+  if (autoNudgeTimer) clearTimeout(autoNudgeTimer)
+  if (autoNudgeSecondTimer) clearTimeout(autoNudgeSecondTimer)
+  autoNudgeTimer = null
+  autoNudgeSecondTimer = null
+}
+
+/** 补一次“按空格”：返回是否真的补了（单词未输入完或已切换则不动） */
+function nudgeAdvance(wordText: string) {
+  if (!runtimeStore.autoStudyRunning) return false
+  if (props.word.word !== wordText) return false
+  if (!typingCoreRef?.isWordRight()) return false
+  autoAdvancePending = false
+  typingCoreRef.confirm()
+  // 默写需要两次空格：先显示答案，再进下一个词
+  if (props.practiceType === WordPracticeType.Dictation) {
+    autoNudgeSecondTimer = setTimeout(() => {
+      autoNudgeSecondTimer = null
+      if (!runtimeStore.autoStudyRunning || props.word.word !== wordText) return
+      if (!typingCoreRef?.isShowingResult()) return
+      typingCoreRef.confirm()
+    }, 1200)
+  }
+  return true
+}
+
+function armAutoNudge(wordText: string, delay: number) {
+  clearAutoNudge()
+  autoNudgeTimer = setTimeout(
+    () => {
+      autoNudgeTimer = null
+      nudgeAdvance(wordText)
+    },
+    Math.max(1000, Math.round(delay / getAutoStudySpeed()))
+  )
+}
+
 /** 单词自动输入完成：读首条例句，句子读完（音频 onEnd）再按空格进入下一个词 */
 function onAutoTyped() {
   if (!runtimeStore.autoStudyRunning) return
@@ -362,6 +405,7 @@ function onAutoTyped() {
     if (practiceType === WordPracticeType.Dictation) {
       scheduleAuto(() => {
         if (props.word.word !== text) return
+        if (!typingCoreRef?.isShowingResult()) return
         typingCoreRef?.confirm()
       }, 900)
     }
@@ -370,6 +414,7 @@ function onAutoTyped() {
   if (!sentenceCount) {
     // 没有例句：短暂停顿后直接推进
     scheduleAuto(advance, 700)
+    armAutoNudge(text, 6000)
     return
   }
 
@@ -384,16 +429,34 @@ function onAutoTyped() {
 
   // 兜底：音源全部失败或系统静音时，也不能卡住，超时后照常推进
   scheduleAuto(advance, 12000, false)
+  // 上面的定时器都挂在 autoStudyTimers 上，会被单词/阶段切换一并清掉；
+  // 这条独立兜底不参与清理，专门用来救“输入完了却没人推进”的永久停顿。
+  armAutoNudge(text, 14000)
 }
 
 // 单词或阶段切换后，上一轮尚未执行的推进作废
 watch([() => props.word.word, () => props.phaseKey, () => props.practiceType], () => {
   autoAdvancePending = false
   clearAutoTimers()
+  clearAutoNudge()
 })
 
+/** 从后台切回前台：当前词已经输入完却没推进时立刻补一次 */
+function onAutoStudyVisibilityChange() {
+  if (document.hidden || !runtimeStore.autoStudyRunning) return
+  const text = props.word.word
+  setTimeout(() => {
+    if (document.hidden || !runtimeStore.autoStudyRunning || props.word.word !== text) return
+    if (autoAdvancePending || typingCoreRef?.isWordRight()) nudgeAdvance(text)
+  }, 600)
+}
+
+document.addEventListener('visibilitychange', onAutoStudyVisibilityChange)
+
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onAutoStudyVisibilityChange)
   clearAutoTimers()
+  clearAutoNudge()
   restoreAutoStudySettings()
 })
 

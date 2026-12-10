@@ -227,17 +227,72 @@ async function runAutoTyping() {
   if (isWordCorrect.value) emit('autoTyped')
 }
 
+// ============ 自动学习：输入停滞自愈 ============
+// 逐字输入可能因为阶段切换、页面可见性变化、音频回调丢失而中途停住（含空格的词组更容易撞上，
+// 一旦停在半路，isWordCorrect 一直是 false，就没有任何东西会再推动它，只能人工按空格）。
+// 心跳只在“输入连续一个周期没有变化、且还没输入完”时重来一遍，正常输入不会被打断。
+const AUTO_HEARTBEAT_MS = 2000
+let autoHeartbeatTimer: ReturnType<typeof setInterval> | null = null
+let lastAutoInput = ''
+let lastAutoInputAt = 0
+
+function resetAutoHeartbeatSnapshot() {
+  lastAutoInput = input.value
+  lastAutoInputAt = Date.now()
+}
+
+function autoHeartbeatTick() {
+  if (!runtimeStore.autoStudyRunning || !props.active) return
+  // 自测阶段由 WordIdentifyPanel 作答，这里不干预
+  if (props.practiceType === WordPracticeType.Identify) return
+  // 已经输入完成：由外层决定何时按空格推进，不在这里重复输入
+  if (isWordCorrect.value || inputLock.value) return
+  const current = input.value
+  const now = Date.now()
+  if (current !== lastAutoInput) {
+    lastAutoInput = current
+    lastAutoInputAt = now
+    return
+  }
+  if (now - lastAutoInputAt < AUTO_HEARTBEAT_MS) return
+  // 判定停滞：清掉残留输入，重新逐字输入
+  stopAutoTyping()
+  input.value = ''
+  wrong.value = ''
+  wholeInputAttempt.value = null
+  resetAutoHeartbeatSnapshot()
+  void runAutoTyping()
+}
+
+function stopAutoHeartbeat() {
+  if (autoHeartbeatTimer) clearInterval(autoHeartbeatTimer)
+  autoHeartbeatTimer = null
+}
+
+function startAutoHeartbeat() {
+  stopAutoHeartbeat()
+  resetAutoHeartbeatSnapshot()
+  autoHeartbeatTimer = setInterval(autoHeartbeatTick, AUTO_HEARTBEAT_MS)
+}
+
 watch(
   [() => props.word.word, () => props.practiceType, () => props.active, () => runtimeStore.autoStudyRunning],
   () => {
     stopAutoTyping()
-    if (!runtimeStore.autoStudyRunning) return
+    if (!runtimeStore.autoStudyRunning) {
+      stopAutoHeartbeat()
+      return
+    }
+    startAutoHeartbeat()
     nextTick(() => void runAutoTyping())
   },
   { immediate: true, flush: 'post' }
 )
 
-onUnmounted(stopAutoTyping)
+onUnmounted(() => {
+  stopAutoTyping()
+  stopAutoHeartbeat()
+})
 
 defineExpose({
   isWordRight: () => isWordCorrect.value,

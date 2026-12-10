@@ -185,6 +185,34 @@ git reset --hard before-auto-loop-20261210         # 回滚到只按组循环
 git reset --hard auto-loop-20261210                # 再前进回三档循环
 ```
 
+### 2026-12-10 自动学习自愈（停在某个词、需手动按空格）
+
+现象：自动学习偶尔停在当前词不动，按一下空格又能继续；用户报的是高中英语第 2 组最后一个词 `look forward to`（含空格词组）。复现时会发现这类停顿不是每次必现，属于时序竞态，不是词库数据问题。
+
+排查结论：单词其实已经**输入完成且判定正确**，只是「推进」这一环没人触发——推进链全部挂在 `autoStudyTimers` 上（例句 `onEnd` → 320ms 后 `confirm()`，以及 12s 超时兜底），而 `watch([word.word, phaseKey, practiceType])` 会在单词/阶段切换时 `clearAutoTimers()`；一旦链在这期间被清掉、或 TTS 的 `onEnd` 根本没回来（朗读被新的朗读接管、拿不到音频元素），就没有任何东西再推动它，输入框又处于「已锁定 + 已正确」状态，只能人工按空格（正是 `confirm()`）才继续。逐字输入中途被打断（`active` 抖动、阶段切换）时也一样：`isWordCorrect` 永远是 false，`autoTyped` 不发射，同样死等。
+
+改动（三层兜底，全部只在「确实卡住」时生效）：
+
+1. `WordTypingCore.vue`：加 2s 心跳，连续一个周期 `input` 没有任何变化且尚未输入完成，就清掉残留输入重新逐字输入——救「输入中途断掉」。
+2. `TypeWord.vue`：`autoTyped` 后额外挂一个**不参与 `clearAutoTimers`** 的独立兜底（有例句 14s / 无例句 6s），到点若还是当前词且已输入正确，就自己补一次空格（默写补两次：先显示答案再进下一词）；`visibilitychange` 回到前台时若当前词已输入完却没推进，600ms 后立刻补一次。
+3. `app/core/hooks/sound.ts`：`ttsPlayAudio` 在「无文本 / 拿不到音频元素 / 播放权被新朗读接管」时也回调 `onEnd`，不再让调用方的推进链无限等待。
+4. 默写的第二次空格加了「答案已显示」判断，避免第二次 `confirm()` 落到下一个词上、往新词里塞一个多余空格（词组会因此永远输入不满）。
+
+实现文件：
+
+- `app/components/word/WordTypingCore.vue`：`AUTO_HEARTBEAT_MS` 心跳 + `autoHeartbeatTick` / `startAutoHeartbeat`
+- `app/components/word/TypeWord.vue`：`armAutoNudge` / `nudgeAdvance` / `onAutoStudyVisibilityChange`
+- `app/core/hooks/sound.ts`：`useTTsPlayAudio` 的 `finish` / `next` / `audio.onended` 补回调
+
+实测：高中英语第 2 组（20 词，末词 `look forward to`）连跑跟写 + 默写两阶段，逐词推进无停顿，结算后正常回第 2 组。
+
+版本记录与回滚：
+
+```powershell
+git reset --hard before-auto-heal-20261210         # 回滚到只有固定定时器推进的版本
+git reset --hard auto-heal-20261210                # 再前进回自愈版本
+```
+
 ## Project Introduction
 
 
