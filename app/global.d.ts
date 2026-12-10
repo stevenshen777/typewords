@@ -13,9 +13,6 @@ declare global {
   }
 
   interface Window {
-    umami: {
-      track(name: string, data?: any): void
-    }
     LA: any
     dataLayer: any
     JSZip: any

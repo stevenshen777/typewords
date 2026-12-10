@@ -25,7 +25,7 @@
 
 ## 本仓库说明（改编版）
 
-本项目在 [zyronon/TypeWords](https://github.com/zyronon/TypeWords) 基础上改编，保留原有网页端全部功能，并做了三处扩展：
+本项目在 [zyronon/TypeWords](https://github.com/zyronon/TypeWords) 基础上改编，**只保留词汇学习功能**（文章练习、资源分享页、反馈页、关于页、Supabase 同步等模块已移除），并做了三处扩展：
 
 1. **可以在 Android 上使用**：用精简后的静态站点 + Capacitor 打包成 APK（`apk/build-web.mjs`，产物见 `apk/`、`TypeWords-lite.apk`），手机上不依赖服务器，纯本地背单词。
 2. **可以打包成 Windows 单文件 EXE**：`desktop/build-exe.mjs` 生成静态站点并内嵌进 C# 启动器，输出 `release/TypeWords.exe`（约 11 MB，双击即用，运行时不需要 Node.js，详见 [desktop/README.md](desktop/README.md)）。
@@ -60,10 +60,32 @@ node desktop\build-exe.mjs --reuse   # 复用已有站点文件，只重编译 e
 
 > 词典数据的商业来源（有道、ECDICT、牛津高阶）建议仅用于本地个人学习，不要二次分发。
 
+### 2026-12-10 精简记录（网页端）
+
+只改动网页端源码，**未重编译 APK / EXE**（两者此前已单独精简）。移除内容：
+
+| 类别 | 移除项 |
+|---|---|
+| 营销/导流页 | 首页落地页（改为 302 跳 `/words`）、`/doc` 网盘资源分享页、`/feedback`、`/about`、`/help` |
+| 文章模块 | `/articles`、`/book/:id`、`/practice-articles/:id` 及 `components/article/*`（`Space.vue`、`EditBook.vue` 移至 `components/word`、`components/dict` 保留） |
+| 弹窗/推广 | 收藏本站提示、小程序码弹窗、IE 提示、输入法冲突弹窗、「无法输入？」悬浮提示、Shepherd 四步新手引导、结算页分享图标 |
+| 第三方统计 | `libs/t.js` 及 51.LA、百度统计、umami 脚本（`plugins/02.init.client.ts` 注入逻辑 + 全部 `umami.track` 埋点） |
+| 设置页 | 文章设置、数据同步（Supabase）入口、关于标签页；保留通用/FSRS/单词/音效/数据管理/快捷键/更新日志 |
+| 静态资源 | `list/article.json`、`list/recommend_article.json`、`dicts/en/article/`、`sound/article/`、`imgs/{channel,share,covers}`、`mini.png`、`articles.png`、`words.png`、Shepherd 库文件 |
+
+保留说明：导出/导入/历史备份、`useDataSyncPersistence` 本地快照逻辑不动（Supabase 仅去掉界面入口）；文章练习缓存字段仍在存档格式中，避免破坏旧备份兼容。
+
+版本记录与回滚：
+
+```powershell
+git tag                                  # 精简前基线：before-cleanup-20261210
+git reset --hard before-cleanup-20261210 # 整体回滚到精简前
+git checkout before-cleanup-20261210 -- app/pages/help.vue   # 只恢复某个文件
+git reset --hard <本次精简 commit>        # 从基线再前进回精简后
+```
+
 ## Project Introduction
 
-<img width="1920" height="1440" alt="practice words" src="/public/imgs/words.png" />
-<img width="1920" height="1440" alt="practice articles" src="/public/imgs/articles.png" />
 
 ## Features
 
@@ -74,7 +96,7 @@ node desktop\build-exe.mjs --reuse   # 复用已有站点文件，只重编译 e
 - Free mode: No restrictions, plan your own learning
 - Provides phonetics, pronunciation (American/British), example sentences, phrases, synonyms, root words, etymology, error statistics, and more
 
-### Article Memorization
+### Article Memorization（本改编版已移除，仅列出上游功能）
 
 - Built-in classic textbooks; you can also add or import articles with one-click translation and bilingual comparison
 - Follow-along + dictation dual modes, sentence-by-sentence input with automatic pronunciation for more efficient memorization
@@ -132,9 +154,4 @@ If you're interested in this project, we welcome your contributions and will pro
 Before contributing, please communicate with the developers to avoid code conflicts.
 
 Thank you again for your contributions!
-
-
-## ❤️ Support TypeWords
-If TypeWords has been helpful to you, feel free to sponsor the project to support server operation and future development.  
-Of course, sponsorship is not required for use—sharing the project, submitting feedback, or contributing code are also highly valuable forms of support.
 

@@ -1,11 +1,8 @@
-import { offset } from '@floating-ui/dom'
 //这里合并导入，打包会报错
 import { ShortcutKey, WordPracticeMode, WordPracticeStage } from '../types/enum.ts'
 
-export const GITHUB = 'https://github.com/zyronon/TypeWords'
 export const Host = 'typewords.cc'
 export const Old_Host = '2study.top'
-export const EMAIL = 'zyronon@163.com'
 export const Origin = `https://${Host}`
 export const APP_NAME = 'Type Words'
 export const IS_DEV = import.meta.env.MODE === 'development'
@@ -36,10 +33,6 @@ export const DICT_LIST = {
   WORD: {
     ALL: ENV.RESOURCE_URL + `/list/word.json`,
     RECOMMENDED: ENV.RESOURCE_URL + `/list/recommend_word.json`,
-  },
-  ARTICLE: {
-    ALL: ENV.RESOURCE_URL + `/list/article.json`,
-    RECOMMENDED: ENV.RESOURCE_URL + `/list/recommend_article.json`,
   },
 }
 
@@ -73,30 +66,13 @@ export const WEBSITE_VERSION_HASH = 'type-words-website-version-hash'
 export const BACKUP_INDEX_KEY = 'type-words-backup-index'
 export const BACKUP_KEY = 'type-words-backup-'
 
-export const TourConfig = {
-  useModalOverlay: true,
-  defaultStepOptions: {
-    canClickTarget: false,
-    classes: 'shadow-md bg-purple-dark',
-    cancelIcon: { enabled: true },
-    modalOverlayOpeningPadding: 10,
-    modalOverlayOpeningRadius: 6,
-    floatingUIOptions: {
-      middleware: [offset({ mainAxis: 30 })],
-    },
-  },
-  total: 4,
-}
-
 export const LIB_JS_URL = {
-  SHEPHERD: `${ENV.LIBS_URL}/Shepherd.14.5.1.mjs.js`,
   SNAPDOM: `${ENV.LIBS_URL}/snapdom.min.js`,
   JSZIP: `${ENV.LIBS_URL}/jszip.min.js`,
   XLSX: `${ENV.LIBS_URL}/xlsx.full.min.js`,
 }
 export const PronunciationApi = 'https://dict.youdao.com/dictvoice?audio='
 export const DefaultShortcutKeyMap = {
-  [ShortcutKey.EditArticle]: 'Ctrl+E',
   [ShortcutKey.PlayWordPronunciation]: 'Ctrl+P',
   [ShortcutKey.ToggleShowTranslate]: 'Ctrl+Z',
   [ShortcutKey.ToggleDictation]: 'Ctrl+I',

@@ -13,7 +13,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   prev: []
   next: [val: boolean]
-  openNotice: []
 }>()
 
 const prevWord: Word | null = $computed(() => {
@@ -24,9 +23,6 @@ const nextWord: Word | null = $computed(() => {
 })
 
 const settingStore = useSettingStore()
-
-// APK 内不展示「无法输入？」悬浮提示
-const isApkBuild = typeof __IS_APK__ !== 'undefined' && __IS_APK__
 </script>
 
 <template>
@@ -43,14 +39,6 @@ const isApkBuild = typeof __IS_APK__ !== 'undefined' && __IS_APK__
       </div>
     </Tooltip>
 
-    <div
-      class="center gap-1 absolute w-full cp"
-      v-if="settingStore.showConflictNotice2 && !isApkBuild"
-      @click="emit('openNotice')"
-    >
-      <IconFluentQuestionCircle20Regular />
-      <span class="">无法输入？</span>
-    </div>
 
     <Tooltip :title="`下一个(${settingStore.shortcutKeyMap[ShortcutKey.Next]})`">
       <div class="relative center gap-2 cp float-right mr-3" @click="emit('next', false)" v-if="nextWord">

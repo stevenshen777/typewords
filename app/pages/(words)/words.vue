@@ -18,11 +18,8 @@ import {
 import {
   _getAccomplishDate,
   _getDictDataByUrl,
-  _nextTick,
   debounce,
   getShufflePracticeWords,
-  isMobile,
-  loadJsLib,
   msToHourMinute,
   resourceWrap,
   type ShufflePracticeSetting,
@@ -41,10 +38,8 @@ import { useFetch } from '@vueuse/core'
 import {
   APP_NAME,
   DICT_LIST,
-  LIB_JS_URL,
   Old_Host,
   Origin,
-  TourConfig,
   WordPracticeModeNameMap,
   WordPracticeModeUrlMap,
 } from '@/core/config/env.ts'
@@ -166,35 +161,7 @@ async function resetCacheData() {
 watch(
   [() => store.load, () => runtimeStore.globalLoading],
   debounce(([a, b]) => {
-    if (a && !b) {
-      init()
-      _nextTick(async () => {
-        const Shepherd = await loadJsLib('Shepherd', LIB_JS_URL.SHEPHERD)
-        const tour = new Shepherd.Tour(TourConfig)
-        tour.on('cancel', () => {
-          localStorage.setItem('tour-guide', '1')
-        })
-        tour.addStep({
-          id: 'step1',
-          text: '点击这里选择一本词典开始学习',
-          attachTo: {
-            element: '#step1',
-            on: 'bottom',
-          },
-          buttons: [
-            {
-              text: `下一步（1/${TourConfig.total}）`,
-              action() {
-                tour.next()
-                router.push('/dict-list')
-              },
-            },
-          ],
-        })
-        const r = localStorage.getItem('tour-guide')
-        if (settingStore.first && !r && !isMobile()) tour.start()
-      }, 500)
-    }
+    if (a && !b) init()
   }),
   { immediate: true }
 )
@@ -284,19 +251,10 @@ async function startPractice(practiceMode: WordPracticeMode, resetCache: boolean
 
     settingStore.wordPracticeMode = practiceMode
 
-    window.umami?.track('startStudyWord', {
-      name: store.sdict.name,
-      index: String(store.sdict.lastLearnIndex),
-      perDayStudyNumber: String(store.sdict.perDayStudyNumber),
-      custom: store.sdict.custom,
-      complete: store.sdict.complete,
-      wordPracticeMode: String(settingStore.wordPracticeMode),
-    })
     //把是否是第一次设置为false
     if (settingStore.first) settingStore.first = false
     nav(WordPracticeModeUrlMap[practiceMode] + '/' + store.sdict.id, {}, practiceData)
   } else {
-    window.umami?.track('no-dict')
     Toast.warning('请先选择一本词典')
   }
 }
@@ -503,14 +461,6 @@ async function onShufflePracticeSettingOk(setting: ShufflePracticeSetting) {
   await resetCacheData()
   settingStore.wordPracticeMode = editingWordPracticeMode
 
-  window.umami?.track('startStudyWord', {
-    name: store.sdict.name,
-    index: store.sdict.lastLearnIndex,
-    perDayStudyNumber: store.sdict.perDayStudyNumber,
-    custom: store.sdict.custom,
-    complete: store.sdict.complete,
-    wordPracticeMode: settingStore.wordPracticeMode,
-  })
 
   const result = getShufflePracticeWords(store.sdict.words, setting, store.getIgnoreWordsSet())
   practiceData.taskWords.review = result.words

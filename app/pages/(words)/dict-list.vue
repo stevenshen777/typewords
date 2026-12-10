@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { _nextTick, groupBy, isMobile, loadJsLib, resourceWrap, useNav } from '@/core/utils'
+import { groupBy, resourceWrap, useNav } from '@/core/utils'
 import { BackIcon, BaseButton, BaseIcon, BaseInput, BasePage } from '@/base'
 import type { DictResource } from '@/core/types/types.ts'
 import { useRuntimeStore } from '@/core/stores/runtime.ts'
@@ -11,7 +11,7 @@ import { useRouter } from 'vue-router'
 import { computed, watch } from 'vue'
 import { getDefaultDict } from '@/core/types/func.ts'
 import { useFetch } from '@vueuse/core'
-import { DICT_LIST, LIB_JS_URL, TourConfig } from '@/core/config/env.ts'
+import { DICT_LIST } from '@/core/config/env.ts'
 import { useSettingStore } from '@/core/stores/setting.ts'
 
 const { nav } = useNav()
@@ -76,37 +76,6 @@ const searchList = computed<any[]>(() => {
   return []
 })
 
-watch(dict_list, val => {
-  if (!val.length) return
-  let cet4 = val.find(v => v.id === 1)
-  if (!cet4) return
-  _nextTick(async () => {
-    const Shepherd = await loadJsLib('Shepherd', LIB_JS_URL.SHEPHERD)
-    const tour = new Shepherd.Tour(TourConfig)
-    tour.on('cancel', () => {
-      localStorage.setItem('tour-guide', '1')
-    })
-    tour.addStep({
-      id: 'step2',
-      text: '选一本自己准备学习的词典',
-      attachTo: { element: '#dict-1', on: 'bottom' },
-      buttons: [
-        {
-          text: `下一步（2/${TourConfig.total}）`,
-          action() {
-            tour.next()
-            selectDict({ dict: cet4 })
-          },
-        },
-      ],
-    })
-
-    const r = localStorage.getItem('tour-guide')
-    if (settingStore.first && !r && !isMobile()) {
-      tour.start()
-    }
-  }, 500)
-})
 </script>
 
 <template>

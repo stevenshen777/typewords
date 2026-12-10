@@ -13,12 +13,12 @@ import {
   Toast,
 } from '@/base'
 import { queryWord } from '@/core/apis/words.ts'
-import EditBook from '@/components/article/EditBook.vue'
+import EditBook from '@/components/dict/EditBook.vue'
 import BaseTable from '@/components/BaseTable.vue'
 import PracticeSettingDialog from '@/components/word/PracticeSettingDialog.vue'
 import WordItem from '@/components/word/WordItem.vue'
 import { flushStatToStore, usePracticeWordPersistence } from '@/core/composables/usePracticePersistence'
-import { DICT_LIST, LIB_JS_URL, TourConfig } from '@/core/config/env.ts'
+import { DICT_LIST, LIB_JS_URL } from '@/core/config/env.ts'
 import { getCurrentStudyWord } from '@/core/hooks/dict.ts'
 import { useBaseStore } from '@/core/stores/base.ts'
 import { useRuntimeStore } from '@/core/stores/runtime.ts'
@@ -365,14 +365,6 @@ async function startPractice(query = {}) {
     await wordPersistence.clear()
   }
   await base.changeDict(runtimeStore.editDict)
-  window.umami?.track('startStudyWord', {
-    name: store.sdict.name,
-    index: store.sdict.lastLearnIndex,
-    perDayStudyNumber: store.sdict.perDayStudyNumber,
-    custom: store.sdict.custom,
-    complete: store.sdict.complete,
-    wordPracticeMode: settingStore.wordPracticeMode,
-  })
   let currentStudy = getCurrentStudyWord()
   nav('practice-words/' + store.sdict.id, query, { taskWords: currentStudy })
 }
@@ -453,64 +445,6 @@ async function exportJsonData() {
   saveAs(blob, `${runtimeStore.editDict.name}.json`)
   exportJsonLoading = false
 }
-
-watch(
-  () => loading,
-  val => {
-    if (!val) return
-    _nextTick(async () => {
-      const Shepherd = await loadJsLib('Shepherd', LIB_JS_URL.SHEPHERD)
-      const tour = new Shepherd.Tour(TourConfig)
-      tour.on('cancel', () => {
-        localStorage.setItem('tour-guide', '1')
-      })
-      tour.addStep({
-        id: 'step3',
-        text: '点击这里开始学习',
-        attachTo: { element: '#study', on: 'bottom' },
-        buttons: [
-          {
-            text: `下一步（3/${TourConfig.total}）`,
-            action() {
-              tour.next()
-              addMyStudyList()
-            },
-          },
-        ],
-      })
-
-      tour.addStep({
-        id: 'step4',
-        text: '这里可以选择学习模式、设置学习数量、修改学习进度',
-        attachTo: { element: '#mode', on: 'bottom' },
-        beforeShowPromise() {
-          return new Promise(resolve => {
-            const timer = setInterval(() => {
-              if (document.querySelector('#mode')) {
-                clearInterval(timer)
-                setTimeout(resolve, 500)
-              }
-            }, 100)
-          })
-        },
-        buttons: [
-          {
-            text: `下一步（4/${TourConfig.total}）`,
-            action: async () => {
-              tour.next()
-              await startPractice({ guide: 1 })
-            },
-          },
-        ],
-      })
-
-      const r = localStorage.getItem('tour-guide')
-      if (settingStore.first && !r && !isMobile()) {
-        tour.start()
-      }
-    }, 500)
-  }
-)
 
 const dict = $computed(() => runtimeStore.editDict)
 
