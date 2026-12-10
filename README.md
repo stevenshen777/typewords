@@ -68,7 +68,7 @@ node desktop\build-exe.mjs --reuse   # 复用已有站点文件，只重编译 e
 |---|---|
 | 营销/导流页 | 首页落地页（改为 302 跳 `/words`）、`/doc` 网盘资源分享页、`/feedback`、`/about`、`/help` |
 | 文章模块 | `/articles`、`/book/:id`、`/practice-articles/:id` 及 `components/article/*`（`Space.vue`、`EditBook.vue` 移至 `components/word`、`components/dict` 保留） |
-| 弹窗/推广 | 收藏本站提示、小程序码弹窗、IE 提示、输入法冲突弹窗、「无法输入？」悬浮提示、Shepherd 四步新手引导、结算页分享图标 |
+| 弹窗/推广 | 收藏本站提示、小程序码弹窗、IE 提示、输入法冲突弹窗、「无法输入？」悬浮提示、例句 TTS「若无声请前往设置」常驻提示、Shepherd 四步新手引导、结算页分享图标 |
 | 第三方统计 | `libs/t.js` 及 51.LA、百度统计、umami 脚本（`plugins/02.init.client.ts` 注入逻辑 + 全部 `umami.track` 埋点） |
 | 设置页 | 文章设置、数据同步（Supabase）入口、关于标签页；保留通用/FSRS/单词/音效/数据管理/快捷键/更新日志 |
 | 静态资源 | `list/article.json`、`list/recommend_article.json`、`dicts/en/article/`、`sound/article/`、`imgs/{channel,share,covers}`、`mini.png`、`articles.png`、`words.png`、Shepherd 库文件 |
