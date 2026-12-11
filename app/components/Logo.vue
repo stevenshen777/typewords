@@ -6,8 +6,8 @@ import { withAppBaseURL } from '@/core/utils/base-url'
 
 const settingStore = useSettingStore()
 const router = useRouter()
-const darkLogoSrc = withAppBaseURL('/imgs/logo/logo-text-black.png')
-const lightLogoSrc = withAppBaseURL('/imgs/logo/logo-text-white.png')
+const darkLogoSrc = withAppBaseURL('/imgs/logo/new/logo-dark.png')
+const lightLogoSrc = withAppBaseURL('/imgs/logo/new/logo-white.png')
 
 function goHome() {
   if (IS_DEV) {
