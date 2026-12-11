@@ -10,11 +10,10 @@ const rootDir = resolve(__dirname, '..')
 const apkDir = resolve(rootDir, 'apk')
 
 // 需要保留的页面路由前缀
-const keepRoutePrefixes = ['/words', '/words-test', '/dict', '/dict-list', '/practice-words']
+const keepRoutePrefixes = ['/words', '/words-test', '/dict', '/dict-list', '/practice-words', '/setting']
 
 // 被裁剪掉的功能页面，统一重定向到单词学习页，避免出现 404
 const legacyRedirects = [
-  '/setting',
   '/articles',
   '/book-list',
   '/book',

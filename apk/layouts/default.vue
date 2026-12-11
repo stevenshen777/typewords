@@ -82,6 +82,18 @@ onMounted(() => {
     return 'handled'
   }
 })
+
+// 进设置页时不该弹软键盘（WebView 会把上一次的输入焦点带过来），主动收起来
+watch(
+  () => route.path,
+  p => {
+    if (p !== '/setting') return
+    setTimeout(() => {
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      window.scrollTo(0, 0)
+    }, 260)
+  }
+)
 </script>
 
 <template>
@@ -140,6 +152,10 @@ onMounted(() => {
         >
           <IconFluentWeatherMoon16Regular v-if="effectiveTheme === 'light'" />
           <IconFluentWeatherSunny16Regular v-else />
+        </BaseIcon>
+
+        <BaseIcon :title="$t('setting')" @click="router.push('/setting')">
+          <IconFluentSettings20Regular />
         </BaseIcon>
       </div>
     </div>
