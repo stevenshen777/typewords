@@ -197,12 +197,13 @@ class TypeWordsLauncher
         if (key.EndsWith("/")) key = key + "index.html";
 
         byte[] body = null;
+        string servedKey = key;
         if (files.ContainsKey(key)) body = files[key];
         else if (!HasExtension(key))
         {
             // SPA 路由回退
             string idx = "index.html";
-            if (files.ContainsKey(idx)) body = files[idx];
+            if (files.ContainsKey(idx)) { body = files[idx]; servedKey = idx; }
         }
 
         if (body == null)
@@ -211,9 +212,9 @@ class TypeWordsLauncher
             return;
         }
 
-        bool immutable = key.StartsWith("_nuxt/");
+        bool immutable = servedKey.StartsWith("_nuxt/");
         string cache = immutable ? "public, max-age=31536000, immutable" : "no-cache";
-        WriteText(ns, "200 OK", ContentTypeOf(key), body, method == "HEAD", cache);
+        WriteText(ns, "200 OK", ContentTypeOf(servedKey), body, method == "HEAD", cache);
     }
 
     static bool HasExtension(string key)

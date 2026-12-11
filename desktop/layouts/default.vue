@@ -98,6 +98,10 @@ onMounted(() => {
           <IconFluentWeatherMoon16Regular v-if="getTheme() === 'light'" />
           <IconFluentWeatherSunny16Regular v-else />
         </BaseIcon>
+
+        <BaseIcon :title="$t('setting')" @click="router.push('/setting')">
+          <IconFluentSettings20Regular />
+        </BaseIcon>
       </div>
     </div>
     <WordCollectPopover />

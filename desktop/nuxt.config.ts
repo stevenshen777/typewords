@@ -9,10 +9,9 @@ import baseConfig from '../nuxt.config.base'
 const rootDir = resolve(__dirname, '..')
 const desktopDir = resolve(rootDir, 'desktop')
 
-const keepRoutePrefixes = ['/words', '/words-test', '/dict', '/dict-list', '/practice-words']
+const keepRoutePrefixes = ['/words', '/words-test', '/dict', '/dict-list', '/practice-words', '/setting']
 
 const legacyRedirects = [
-  '/setting',
   '/articles',
   '/book-list',
   '/book',
