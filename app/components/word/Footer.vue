@@ -13,8 +13,10 @@ import {
   useInjectedDisplayActions,
   useInjectedDisplayPolicy,
 } from '@/core/composables/practice-words/usePracticeDisplayPolicy.ts'
-import { computed, type Ref } from 'vue'
+import { computed, onMounted, ref, type Ref } from 'vue'
 import { getPracticeFlowDisplayState } from '@/core/composables/practice-words/practice-flow-display.ts'
+import { useRouter } from 'vue-router'
+import useTheme from '@/core/hooks/theme.ts'
 
 const statStore = usePracticeStore()
 const settingStore = useSettingStore()
@@ -56,6 +58,19 @@ const flowDisplay = computed(() =>
 const status = computed(() => flowDisplay.value.status)
 const stages = computed(() => flowDisplay.value.stages)
 const showSkipStep = computed(() => flowDisplay.value.showSkipStep)
+
+// 桌面版：把「主页」和「切换主题」并进这一个控制窗，桌面上不再单独浮出操作条
+const router = useRouter()
+const { toggleTheme, getTheme } = useTheme()
+const isDesktop = ref(false)
+const isLight = computed(() => getTheme() === 'light')
+onMounted(() => {
+  isDesktop.value = document.documentElement.dataset.twDesktop === '1'
+})
+function goHome() {
+  ;(document.activeElement as HTMLElement | null)?.blur()
+  router.push('/words')
+}
 </script>
 
 <template>
@@ -108,6 +123,17 @@ const showSkipStep = computed(() => flowDisplay.value.showSkipStep)
           </div>
         </div>
         <div class="flex gap-2 justify-center items-center" id="toolbar-icons">
+          <template v-if="isDesktop">
+            <BaseIcon :title="$t('home')" @click="goHome">
+              <IconFluentHome16Regular />
+            </BaseIcon>
+
+            <BaseIcon :title="$t('toggle_theme')" @click="toggleTheme">
+              <IconFluentWeatherMoon16Regular v-if="isLight" />
+              <IconFluentWeatherSunny16Regular v-else />
+            </BaseIcon>
+          </template>
+
           <SettingDialog type="word" />
 
           <VolumeSettingMiniDialog />

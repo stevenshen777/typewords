@@ -5,7 +5,6 @@ import { ShortcutKey } from '@/core/types/enum.ts'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 import { useInit } from '@/core/composables/useInit.ts'
-import { useI18n } from 'vue-i18n'
 import WordCollectPopover from '@/components/word/WordCollectPopover.vue'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -25,6 +24,8 @@ function goHome() {
 // 桌面版只保留中间一栏：内容独占整宽，左右不再留空白栏（方便手机竖屏/直播画面）
 if (import.meta.client) {
   document.documentElement.style.setProperty('--aside-width', '0rem')
+  // 标记桌面版：练习页底部统计卡据此把「主页 / 切换主题」并入同一个控制窗
+  document.documentElement.dataset.twDesktop = '1'
 }
 
 // 用 px 写入栏宽：主区相关计算都含 /2 的除法，px 值不会产生非法 calc
@@ -51,29 +52,21 @@ watch(
   }
 )
 
-const { locales, locale, setLocale } = useI18n()
-
-// 直播/平板场景没有 hover，语言菜单改为点击展开
-const langOpen = ref(false)
-function pickLocale(code: string) {
-  langOpen.value = false
-  setLocale(code)
-}
-function onDocClick() {
-  langOpen.value = false
-}
-
 // 练习页底部已有统计卡，普通页面给内容留出操作栏的高度避免遮挡
 const isPracticePage = computed(() => /^\/(practice-words|words-test)/.test(route.path))
 
-// 操作栏默认贴底；练习页底部有统计悬浮卡时，实时量它的高度并让到卡上方
+// 练习页底部统计卡自带控制图标（主页/主题/设置/音效…），此时不再浮出第二条操作栏
+const footerVisible = ref(false)
+
+// 剩余页面（首页、设置页）统一用同一条悬浮操作条
 const barBottom = ref('0.8rem')
 let barTimer: ReturnType<typeof setInterval> | null = null
 function syncBarBottom() {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
   const el = document.querySelector('.footer-wrap')
   const rect = el ? el.getBoundingClientRect() : null
-  const visible = rect && rect.height > 2 && rect.top > 0 && rect.top < window.innerHeight
+  const visible = !!(rect && rect.height > 2 && rect.top > 0 && rect.top < window.innerHeight)
+  footerVisible.value = visible
   const next = visible ? `${Math.round(window.innerHeight - rect!.top + 10)}px` : `${Math.round(rem * 0.8)}px`
   if (next !== barBottom.value) barBottom.value = next
 }
@@ -84,7 +77,6 @@ onMounted(() => {
   syncBarBottom()
   barTimer = setInterval(syncBarBottom, 500)
   window.addEventListener('resize', onResize)
-  document.addEventListener('click', onDocClick)
 })
 
 function onResize() {
@@ -95,7 +87,6 @@ function onResize() {
 onUnmounted(() => {
   if (barTimer) clearInterval(barTimer)
   window.removeEventListener('resize', onResize)
-  document.removeEventListener('click', onDocClick)
 })
 </script>
 
@@ -105,27 +96,12 @@ onUnmounted(() => {
       <router-view></router-view>
     </div>
 
-    <!-- 底部悬浮操作栏：主页 / 语言 / 深浅色 / 设置 -->
-    <div class="bottom-bar" :style="{ bottom: barBottom }">
+    <!-- 非练习页的统一控制窗：主页 / 深浅色 / 设置（练习页由底部统计卡承担同一职责） -->
+    <div v-if="!footerVisible" class="bottom-bar" :style="{ bottom: barBottom }">
       <div class="bar-inner" @click.stop>
-        <div v-if="route.path !== '/words'" class="bar-btn" title="返回主页" @click="goHome">
+        <div v-if="route.path !== '/words'" class="bar-btn" :title="$t('home')" @click="goHome">
           <IconFluentHome16Regular />
-          <span class="txt">主页</span>
-        </div>
-
-        <div class="bar-btn lang" :class="{ active: langOpen }" title="语言" @click="langOpen = !langOpen">
-          <IconPhTranslate />
-          <div class="lang-menu" v-show="langOpen" @click.stop>
-            <div
-              v-for="item in locales"
-              :key="item.code"
-              class="lang-item"
-              :class="{ active: item.code === locale }"
-              @click="pickLocale(item.code)"
-            >
-              {{ item.name }}
-            </div>
-          </div>
+          <span class="txt">{{ $t('home') }}</span>
         </div>
 
         <div
@@ -214,33 +190,6 @@ onUnmounted(() => {
 
   &:active {
     transform: scale(0.95);
-  }
-}
-
-.lang-menu {
-  position: absolute;
-  bottom: calc(100% + 0.5rem);
-  right: 0;
-  min-width: 7rem;
-  padding: 0.35rem;
-  border-radius: 0.6rem;
-  background: var(--color-second);
-  border: 1px solid var(--color-item-border);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
-
-  .lang-item {
-    padding: 0.45rem 0.6rem;
-    border-radius: 0.4rem;
-    white-space: nowrap;
-    cursor: pointer;
-
-    &.active {
-      color: var(--color-select-bg);
-    }
-
-    &:hover {
-      background: var(--color-third);
-    }
   }
 }
 </style>
