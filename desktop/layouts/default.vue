@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { BaseIcon } from '@/base'
 import useTheme from '@/core/hooks/theme.ts'
 import { useSettingStore } from '@/core/stores/setting.ts'
 import { ShortcutKey } from '@/core/types/enum.ts'
-import { onMounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import 'vue-virtual-scroller/dist/vue-virtual-scroller.css'
 import { useInit } from '@/core/composables/useInit.ts'
 import { useI18n } from 'vue-i18n'
@@ -23,9 +22,18 @@ function goHome() {
   router.push('/words')
 }
 
-// APK 版不展示左侧导航，占位宽度置 0，保证练习区/工具栏仍按居中计算
+// 桌面版只保留中间一栏：内容独占整宽，左右不再留空白栏（方便手机竖屏/直播画面）
 if (import.meta.client) {
   document.documentElement.style.setProperty('--aside-width', '0rem')
+}
+
+// 用 px 写入栏宽：主区相关计算都含 /2 的除法，px 值不会产生非法 calc
+function syncColumnWidth() {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+  const w = window.innerWidth
+  document.documentElement.style.setProperty('--toolbar-width', `${Math.max(320, w - 2 * rem)}px`)
+  // 词表面板改为贴右边缘，避免整宽后按旧公式被推到屏幕外
+  document.documentElement.style.setProperty('--word-panel-margin-left', `${Math.max(0, w - 24.5 * rem)}px`)
 }
 
 watch(
@@ -43,67 +51,98 @@ watch(
   }
 )
 
-const { locales, setLocale } = useI18n()
+const { locales, locale, setLocale } = useI18n()
+
+// 直播/平板场景没有 hover，语言菜单改为点击展开
+const langOpen = ref(false)
+function pickLocale(code: string) {
+  langOpen.value = false
+  setLocale(code)
+}
+function onDocClick() {
+  langOpen.value = false
+}
+
+// 练习页底部已有统计卡，普通页面给内容留出操作栏的高度避免遮挡
+const isPracticePage = computed(() => /^\/(practice-words|words-test)/.test(route.path))
+
+// 操作栏默认贴底；练习页底部有统计悬浮卡时，实时量它的高度并让到卡上方
+const barBottom = ref('0.8rem')
+let barTimer: ReturnType<typeof setInterval> | null = null
+function syncBarBottom() {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+  const el = document.querySelector('.footer-wrap')
+  const rect = el ? el.getBoundingClientRect() : null
+  const visible = rect && rect.height > 2 && rect.top > 0 && rect.top < window.innerHeight
+  const next = visible ? `${Math.round(window.innerHeight - rect!.top + 10)}px` : `${Math.round(rem * 0.8)}px`
+  if (next !== barBottom.value) barBottom.value = next
+}
 
 onMounted(() => {
   init()
+  syncColumnWidth()
+  syncBarBottom()
+  barTimer = setInterval(syncBarBottom, 500)
+  window.addEventListener('resize', onResize)
+  document.addEventListener('click', onDocClick)
+})
+
+function onResize() {
+  syncColumnWidth()
+  syncBarBottom()
+}
+
+onUnmounted(() => {
+  if (barTimer) clearInterval(barTimer)
+  window.removeEventListener('resize', onResize)
+  document.removeEventListener('click', onDocClick)
 })
 </script>
 
 <template>
   <div class="layout anim">
-    <!-- 移动端顶部菜单栏 -->
-    <div class="mobile-top-nav" :class="{ collapsed: settingStore.mobileNavCollapsed }">
-      <div class="nav-items">
-        <div class="nav-item active">
-          <IconFluentTextUnderlineDouble20Regular />
-          <span>{{ $t('words') }}</span>
-        </div>
-      </div>
-      <div class="nav-toggle" @click="settingStore.mobileNavCollapsed = !settingStore.mobileNavCollapsed">
-        <IconFluentChevronDown20Filled v-if="!settingStore.mobileNavCollapsed" />
-        <IconFluentChevronUp20Filled v-else />
-      </div>
-    </div>
-
-    <!-- 返回主页按钮：平板/手机上始终可见，保证任何页面都能退回 -->
-    <div class="home-btn" v-if="route.path !== '/words'" @click="goHome" title="返回主页">
-      <IconFluentHome16Regular />
-      <span>主页</span>
-    </div>
-
-    <div class="flex-1 z-1 relative main-content overflow-x-hidden">
+    <div class="flex-1 z-1 relative main-content overflow-x-hidden" :class="{ 'pb-bar': !isPracticePage }">
       <router-view></router-view>
+    </div>
 
-      <div class="absolute right-4 top-4 flex z-1 gap-2">
-        <div class="relative group">
-          <BaseIcon>
-            <IconPhTranslate />
-          </BaseIcon>
-          <div
-            class="space-y-2 pt-2 absolute z-2 right-0 opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 transition-all duration-150 pointer-events-none group-hover:pointer-events-auto"
-          >
-            <div class="card mb-2 py-4 px-6 space-y-3">
-              <div v-for="locale in locales" @click="setLocale(locale.code)" class="w-full cp break-keep black-link">
-                {{ locale.name }}
-              </div>
+    <!-- 底部悬浮操作栏：主页 / 语言 / 深浅色 / 设置 -->
+    <div class="bottom-bar" :style="{ bottom: barBottom }">
+      <div class="bar-inner" @click.stop>
+        <div v-if="route.path !== '/words'" class="bar-btn" title="返回主页" @click="goHome">
+          <IconFluentHome16Regular />
+          <span class="txt">主页</span>
+        </div>
+
+        <div class="bar-btn lang" :class="{ active: langOpen }" title="语言" @click="langOpen = !langOpen">
+          <IconPhTranslate />
+          <div class="lang-menu" v-show="langOpen" @click.stop>
+            <div
+              v-for="item in locales"
+              :key="item.code"
+              class="lang-item"
+              :class="{ active: item.code === locale }"
+              @click="pickLocale(item.code)"
+            >
+              {{ item.name }}
             </div>
           </div>
         </div>
 
-        <BaseIcon
+        <div
+          class="bar-btn"
           :title="`${$t('toggle_theme')}(${settingStore.shortcutKeyMap[ShortcutKey.ToggleTheme]})`"
           @click="toggleTheme"
         >
           <IconFluentWeatherMoon16Regular v-if="getTheme() === 'light'" />
           <IconFluentWeatherSunny16Regular v-else />
-        </BaseIcon>
+        </div>
 
-        <BaseIcon :title="$t('setting')" @click="router.push('/setting')">
+        <div class="bar-btn" :title="$t('setting')" @click="router.push('/setting')">
           <IconFluentSettings20Regular />
-        </BaseIcon>
+        </div>
       </div>
     </div>
+
     <WordCollectPopover />
   </div>
 </template>
@@ -116,121 +155,61 @@ onMounted(() => {
   background: var(--color-primary);
 }
 
-// 移动端顶部菜单栏
-.mobile-top-nav {
+.main-content {
+  width: 100%;
+}
+
+.pb-bar {
+  padding-bottom: 3.6rem;
+}
+
+// 底部悬浮操作栏
+.bottom-bar {
   position: fixed;
-  top: 0;
   left: 0;
   right: 0;
-  background: var(--color-second);
-  border-bottom: 1px solid var(--color-item-border);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
-  z-index: 1000;
-  transition: all 0.3s ease;
-
-  .nav-items {
-    display: flex;
-    justify-content: space-around;
-    padding: 0.5rem 0;
-
-    .nav-item {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      padding: 0.5rem;
-      cursor: pointer;
-      transition: all 0.2s;
-      min-height: 44px;
-      min-width: 44px;
-      justify-content: center;
-      position: relative;
-
-      svg {
-        font-size: 1.2rem;
-        margin-bottom: 0.2rem;
-        color: var(--color-main-text);
-      }
-
-      span {
-        font-size: 0.7rem;
-        color: var(--color-main-text);
-        text-align: center;
-      }
-
-      &.active {
-        svg,
-        span {
-          color: var(--color-select-bg);
-        }
-      }
-
-      &:active {
-        transform: scale(0.95);
-      }
-    }
-  }
-
-  .nav-toggle {
-    position: absolute;
-    bottom: -1.5rem;
-    left: 50%;
-    transform: translateX(-50%);
-    background: var(--color-second);
-    border: 1px solid var(--color-item-border);
-    border-top: none;
-    border-radius: 0 0 0.5rem 0.5rem;
-    padding: 0.3rem 0.8rem;
-    cursor: pointer;
-    transition: all 0.3s;
-
-    svg {
-      font-size: 1rem;
-      color: var(--color-main-text);
-    }
-
-    &:active {
-      transform: translateX(-50%) scale(0.95);
-    }
-  }
-
-  &.collapsed {
-    transform: translateY(calc(-100% + 1.5rem));
-
-    .nav-items {
-      opacity: 0;
-      pointer-events: none;
-    }
-  }
+  bottom: 0.8rem;
+  display: flex;
+  justify-content: center;
+  z-index: 1002;
+  pointer-events: none;
+  transition: bottom var(--anim-time);
 }
 
-.main-content {
-  // 移动端时为主内容区域添加顶部内边距，避免被顶部菜单遮挡
-  @media (max-width: 768px) {
-    padding-top: 4rem;
-  }
-}
-
-// 返回主页按钮：平板/手机上始终可见
-.home-btn {
-  position: fixed;
-  top: 0.8rem;
-  left: 0.8rem;
-  z-index: 1001;
+.bar-inner {
+  pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.5rem 0.9rem;
-  border-radius: 0.6rem;
-  background: var(--color-second);
+  gap: 0.15rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 0.9rem;
+  background: color-mix(in srgb, var(--color-second) 84%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--color-item-border);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+
+.bar-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.6rem;
   font-size: 0.85rem;
   color: var(--color-main-text);
   cursor: pointer;
   user-select: none;
+  transition: background var(--anim-time);
 
   svg {
-    font-size: 1.1rem;
+    font-size: 1.15rem;
+  }
+
+  &:hover,
+  &.active {
+    background: var(--color-third);
   }
 
   &:active {
@@ -238,40 +217,31 @@ onMounted(() => {
   }
 }
 
-// 移动端隐藏左侧菜单栏
-@media (max-width: 768px) {
-  .main-content {
-    width: 100%;
-    margin-left: 0;
-  }
-}
+.lang-menu {
+  position: absolute;
+  bottom: calc(100% + 0.5rem);
+  right: 0;
+  min-width: 7rem;
+  padding: 0.35rem;
+  border-radius: 0.6rem;
+  background: var(--color-second);
+  border: 1px solid var(--color-item-border);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
 
-// 桌面端隐藏移动端顶部菜单栏
-@media (min-width: 769px) {
-  .mobile-top-nav {
-    display: none;
-  }
-}
-</style>
+  .lang-item {
+    padding: 0.45rem 0.6rem;
+    border-radius: 0.4rem;
+    white-space: nowrap;
+    cursor: pointer;
 
-<style lang="scss">
-// 软键盘弹出时，让出尽可能多的可视区域，避免单词被键盘/工具栏遮挡
-html.soft-keyboard-open {
-  .mobile-top-nav {
-    transform: translateY(-100%) !important;
-  }
+    &.active {
+      color: var(--color-select-bg);
+    }
 
-  .main-content {
-    padding-top: 0 !important;
-  }
-
-  .footer-wrap {
-    display: none !important;
-  }
-
-  #PracticeArea {
-    height: 100% !important;
-    padding-bottom: 0 !important;
+    &:hover {
+      background: var(--color-third);
+    }
   }
 }
 </style>
+
