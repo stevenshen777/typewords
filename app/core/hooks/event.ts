@@ -165,6 +165,7 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
       // 因此不主动清空输入框，而是维护一份缓冲，用值的增减来派发字母/退格，
       // 这样无论 Gboard 走组合输入还是直接插入，退格都能正确回退到上一个字母。
       let lastValue = ''
+      let lastComposition = ''
 
       const createSyntheticEvent = (payload: { key: string; code?: string; keyCode: number }) => {
         const base = {
@@ -237,11 +238,34 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
 
       const handleCompositionStart = () => {
         isComposing = true
+        lastComposition = ''
+      }
+
+      // 中文输入法/实体键盘组合输入：按组合串的变化逐字派发英文字符，
+      // 这样用拼音输入法敲英文、或实体键盘走 229 通道时也能正常上屏
+      const handleCompositionUpdate = (event: CompositionEvent) => {
+        const data = (event.data ?? '').toString()
+        if (!data) return
+        const prefix = commonPrefixLength(lastComposition, data)
+        const removed = lastComposition.length - prefix
+        for (let i = 0; i < removed; i++) dispatchChar('Backspace')
+        for (const ch of data.slice(prefix)) {
+          if (/[A-Za-z0-9 ]/.test(ch)) dispatchChar(ch)
+        }
+        lastComposition = data
       }
 
       const handleCompositionEnd = (event: CompositionEvent) => {
         const data = event.data ?? ''
         isComposing = false
+        // 组合串里若还有没派发出去的英文（部分输入法只在 end 时给全量串），补一次
+        if (data && data !== lastComposition) {
+          const prefix = commonPrefixLength(lastComposition, data)
+          for (const ch of data.slice(prefix)) {
+            if (/[A-Za-z0-9 ]/.test(ch)) dispatchChar(ch)
+          }
+        }
+        lastComposition = ''
         // 中文等非英文组合输入上屏时提示切换英文输入法
         if (/[^\x20-\x7E]/.test(data)) {
           Toast.warning('请切换到英文输入')
@@ -278,11 +302,21 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
         window.setTimeout(() => hiddenInput.focus(), 160)
       }
 
+      // 实体键盘接管输入时 WebView 可能没有可编辑焦点，输入法会吞掉按键；
+      // 练习页上只要按下的不是普通输入控件，就把隐藏输入框重新聚焦
+      const ensureTypingFocus = () => {
+        if (!isPracticePage()) return
+        const active = document.activeElement as HTMLElement | null
+        if (active && active.closest && active.closest('input, textarea, select, [contenteditable="true"]')) return
+        hiddenInput.focus()
+      }
+
       const windowListener = (e: KeyboardEvent) => {
         if (e.key === 'Process') {
           return
         }
         if (emitInputKeys.has(e.key)) return
+        ensureTypingFocus()
         // 这里不再预先把按键记入去重集合：是否已处理由 typing 分支调用 markTypingHandled 决定，
         // 否则输入法私有按键（如 Gboard 的退格，key=Backspace 但 code 为空）会把自己的 input 事件吞掉
         invokeListener(e)
@@ -290,6 +324,9 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
 
       hiddenInput.addEventListener('compositionstart', handleCompositionStart)
       registerCleanup(() => hiddenInput.removeEventListener('compositionstart', handleCompositionStart))
+
+      hiddenInput.addEventListener('compositionupdate', handleCompositionUpdate)
+      registerCleanup(() => hiddenInput.removeEventListener('compositionupdate', handleCompositionUpdate))
 
       hiddenInput.addEventListener('compositionend', handleCompositionEnd)
       registerCleanup(() => hiddenInput.removeEventListener('compositionend', handleCompositionEnd))
@@ -421,8 +458,9 @@ export function useStartKeyboardEventListener() {
           !e.ctrlKey &&
           !e.altKey
         ) {
-          if (isMobile() && e.keyCode === 229 && e.key === 'Unidentified') {
-            // 安卓软键盘在keydown阶段不会提供字符，等待input/composition事件来派发实际输入
+          if (isMobile() && e.keyCode === 229 && !/^[\x20-\x7E]$/.test(e.key)) {
+            // 安卓软键盘在keydown阶段不会提供字符，等待input/composition事件来派发实际输入；
+            // 但实体键盘（Type-C/蓝牙）常常也是 229，此时 e.key 仍是真实字符，必须照常输入
             return
           }
           e.preventDefault()
