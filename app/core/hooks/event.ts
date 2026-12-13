@@ -129,7 +129,10 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
         if (!input) {
           input = document.createElement('input')
           input.id = 'typing-listener'
-          input.type = 'text'
+          // password 类型让安卓输入法进入「直通英文字符」模式：不组合拼音、不自动大写、
+          // 不弹候选栏，实体键盘的字母会一个一个原样写进输入框。字段本身隐藏，掩码看不到
+          input.type = 'password'
+          input.inputMode = 'latin'
           input.autofocus = true
           input.autocomplete = 'off'
           input.autocapitalize = 'off'
@@ -296,11 +299,8 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
         lastValue = value
 
         if (chars.length > 1) {
-          // 有的输入法（微信输入法英文模式等）按键时不上屏，等空格/选词时把整个单词一次性
-          // 提交过来。这里逐字错开派发，画面仍是打一个字母绿一个，而不是整词突然跳出来
-          chars.forEach((ch: string, i: number) => {
-            window.setTimeout(() => emitBatchChar(ch), i * 30)
-          })
+          // 输入法把整串字符一次性提交过来时，逐个派发（跳过按键去重窗口，避免相同的字母被吞）
+          chars.forEach((ch: string) => emitBatchChar(ch))
         } else if (chars.length === 1) {
           dispatchChar(chars[0])
         }
@@ -522,7 +522,9 @@ export function useStartKeyboardEventListener() {
         ) {
           if (isMobile() && e.keyCode === 229 && !/^[\x20-\x7E]$/.test(e.key)) {
             // 安卓软键盘在keydown阶段不会提供字符，等待input/composition事件来派发实际输入；
-            // 但实体键盘（Type-C/蓝牙）常常也是 229，此时 e.key 仍是真实字符，必须照常输入
+            // 但实体键盘（Type-C/蓝牙）常常也是 229，此时 e.key 仍是真实字符，必须照常输入。
+            // 这里必须阻止默认行为：否则空格会去点「当前有焦点的按钮」（结算后跳回首页就是这么来的）
+            e.preventDefault()
             return
           }
           e.preventDefault()

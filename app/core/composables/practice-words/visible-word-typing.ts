@@ -40,6 +40,11 @@ export function normalizePracticeInputCharacter(event: PracticeKeyboardInput, ta
   if (characterCodeMap[targetCharacter]?.includes(event.code)) {
     return targetCharacter
   }
+  // 手机/平板输入法常会自动把句首字母大写（打完一个词、按过空格之后就会大写），
+  // 词库里的小写单词就永远过不了关。这里按目标字母的大小写归位，界面也不会闪出大写。
+  if (event.key.length === 1 && /[A-Za-z]/.test(event.key) && /[A-Za-z]/.test(targetCharacter)) {
+    return targetCharacter === targetCharacter.toLowerCase() ? event.key.toLowerCase() : event.key.toUpperCase()
+  }
   return event.key
 }
 
