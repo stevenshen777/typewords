@@ -55,11 +55,11 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    /** 供前端查询是否接了实体键盘 */
-    public class HardwareKeyboardBridge {
-        @JavascriptInterface
-        public boolean hasHardwareKeyboard() {
-            return MainActivity.this.hasHardwareKeyboard();
+        /** 供前端查询是否接了实体键盘 */
+        public class HardwareKeyboardBridge {
+            @JavascriptInterface
+            public boolean hasHardwareKeyboard() {
+                return MainActivity.this.hasHardwareKeyboard();
+            }
         }
-    }
 }
