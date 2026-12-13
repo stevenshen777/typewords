@@ -202,6 +202,37 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
         dispatchSyntheticKey({ key: char, code: charToCode(char), keyCode })
       }
 
+      // 实体键盘（Type-C / 蓝牙）：始终让隐藏输入框保持焦点
+      // 第三方输入法（微信输入法、搜狗等）接管硬件键盘后，若 WebView 没有可编辑焦点，
+      // IME 拿不到 InputConnection，整串按键会被吞掉，页面表现为"一个字也打不进"
+      const nativeHost = window as any
+      let hwKeyboard = false
+
+      const detectHardwareKeyboard = () => {
+        try {
+          const api = nativeHost.TwHardware
+          if (api && typeof api.hasHardwareKeyboard === 'function' && api.hasHardwareKeyboard()) {
+            hwKeyboard = true
+          }
+        } catch (err) {
+          /* 非 APK 环境没有这个接口 */
+        }
+        if (nativeHost.__twHwKeyboard) hwKeyboard = true
+        return hwKeyboard
+      }
+      // 有实体键盘时始终保持隐藏输入框的焦点：输入法只要有落点，按键就会转成 input/composition，
+      // 不会因为「没有 InputConnection」被整串吞掉
+      detectHardwareKeyboard()
+      const keepFocusTimer = window.setInterval(() => {
+        if (!detectHardwareKeyboard()) return
+        if (!isPracticePage()) return
+        if (document.querySelector('[role="dialog"], .tw-dialog, dialog[open]')) return
+        const active = document.activeElement as HTMLElement | null
+        if (active && active.closest && active.closest('input, textarea, select, [contenteditable="true"]')) return
+        if (hiddenInput !== document.activeElement) hiddenInput.focus()
+      }, 800)
+      registerCleanup(() => window.clearInterval(keepFocusTimer))
+
       const resetBuffer = () => {
         lastValue = ''
         if (hiddenInput.value) hiddenInput.value = ''
