@@ -188,19 +188,83 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
       }
 
       const dispatchSyntheticKey = (payload: { key: string; code?: string; keyCode: number }) => {
-        invokeListener(createSyntheticEvent(payload))
+        const synthetic = createSyntheticEvent(payload)
+        // 标记为程序内部派发：不能计入物理按键去重，否则连续相同的字母（ambition 的两个 i）会被吞
+        ;(synthetic as any).__twSynthetic = true
+        invokeListener(synthetic)
       }
 
       /** 派发单个字符，并与物理按键事件做去重 */
       const dispatchChar = (char: string) => {
         if (!char) return
         if (typingHandledKeys.has(char)) return
+        if (char === ' ') lastSpaceAt = Date.now()
         emitInputKeys.add(char)
-        setTimeout(() => emitInputKeys.delete(char), 30)
+        setTimeout(() => emitInputKeys.delete(char), 12)
         const keyCode =
           char === 'Backspace' ? 8 : char === ' ' ? 32 : char.toUpperCase().charCodeAt(0)
         dispatchSyntheticKey({ key: char, code: charToCode(char), keyCode })
       }
+
+      /**
+       * 整串一次性提交时用：跳过按键去重窗口，
+       * 否则错开派发时相隔 30ms 的相同字母（ll、ss、两个 i）会被当成重复按键吞掉。
+       */
+      const emitBatchChar = (char: string) => {
+        if (!char) return
+        if (char === ' ') lastSpaceAt = Date.now()
+        const keyCode =
+          char === 'Backspace' ? 8 : char === ' ' ? 32 : char.toUpperCase().charCodeAt(0)
+        dispatchSyntheticKey({ key: char, code: charToCode(char), keyCode })
+      }
+
+      /**
+       * 第三方输入法（微信输入法等）把空格当"上屏"用：只结束组合、提交文本，
+       * 不会把空格本身写进输入框，页面就永远等不到空格。
+       * 组合结束且没有新字符时，稍等一下确认没有空格上屏，再补一次空格。
+       */
+      let lastSpaceAt = 0
+      const confirmByCompositionEnd = () => {
+        window.setTimeout(() => {
+          if (Date.now() - lastSpaceAt < 250) return
+          // 输入法自己已经上屏了空格就不用补
+          if ((hiddenInput.value ?? '').endsWith(' ')) return
+          dispatchChar(' ')
+          // 不清空输入框：输入法会把它已上屏的整词再提交一次，导致下一词被塞满上一词
+          lastValue = hiddenInput.value ?? ''
+        }, 220)
+      }
+
+      // 实体键盘（Type-C / 蓝牙）：始终让隐藏输入框保持焦点
+      // 第三方输入法（微信输入法、搜狗等）接管硬件键盘后，若 WebView 没有可编辑焦点，
+      // IME 拿不到 InputConnection，整串按键会被吞掉，页面表现为"一个字也打不进"
+      const nativeHost = window as any
+      let hwKeyboard = false
+
+      const detectHardwareKeyboard = () => {
+        try {
+          const api = nativeHost.TwHardware
+          if (api && typeof api.hasHardwareKeyboard === 'function' && api.hasHardwareKeyboard()) {
+            hwKeyboard = true
+          }
+        } catch (err) {
+          /* 非 APK 环境没有这个接口 */
+        }
+        if (nativeHost.__twHwKeyboard) hwKeyboard = true
+        return hwKeyboard
+      }
+      // 有实体键盘时始终保持隐藏输入框的焦点：输入法只要有落点，按键就会转成 input/composition，
+      // 不会因为「没有 InputConnection」被整串吞掉
+      detectHardwareKeyboard()
+      const keepFocusTimer = window.setInterval(() => {
+        if (!detectHardwareKeyboard()) return
+        if (!isPracticePage()) return
+        if (document.querySelector('[role="dialog"], .tw-dialog, dialog[open]')) return
+        const active = document.activeElement as HTMLElement | null
+        if (active && active.closest && active.closest('input, textarea, select, [contenteditable="true"]')) return
+        if (hiddenInput !== document.activeElement) hiddenInput.focus()
+      }, 800)
+      registerCleanup(() => window.clearInterval(keepFocusTimer))
 
       const resetBuffer = () => {
         lastValue = ''
@@ -223,17 +287,23 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
         for (let i = 0; i < removedCount; i++) {
           dispatchChar('Backspace')
         }
-        const added = value.slice(prefix)
-        let typedSpace = false
-        for (const ch of added) {
-          if (ch === ' ') typedSpace = true
-          // 只上屏英文可输入字符，避免中文候选 / 表情进入单词
-          if (!/[A-Za-z0-9 .,'\-]/.test(ch)) continue
-          dispatchChar(ch)
-        }
+        const chars = value
+          .slice(prefix)
+          .split('')
+          .filter((ch: string) => /[A-Za-z0-9 .,'\-]/.test(ch))
+        // 空格结束当前单词时只推进基线，不清空输入框：
+        // 清空会让输入法把已上屏的整词再提交一遍，新单词里就会冒出上一词的内容
         lastValue = value
-        // 空格结束当前单词，清空缓冲，避免退格误入上一个单词
-        if (typedSpace) resetBuffer()
+
+        if (chars.length > 1) {
+          // 有的输入法（微信输入法英文模式等）按键时不上屏，等空格/选词时把整个单词一次性
+          // 提交过来。这里逐字错开派发，画面仍是打一个字母绿一个，而不是整词突然跳出来
+          chars.forEach((ch: string, i: number) => {
+            window.setTimeout(() => emitBatchChar(ch), i * 30)
+          })
+        } else if (chars.length === 1) {
+          dispatchChar(chars[0])
+        }
       }
 
       const handleCompositionStart = () => {
@@ -241,35 +311,27 @@ export function useEventListener(type: string, listener: EventListenerOrEventLis
         lastComposition = ''
       }
 
-      // 中文输入法/实体键盘组合输入：按组合串的变化逐字派发英文字符，
-      // 这样用拼音输入法敲英文、或实体键盘走 229 通道时也能正常上屏
+      // 组合输入（微信输入法等接管硬件键盘时 keydown 只会给 229/Unidentified）：
+      // 字符统一由下面的 input 值差分来派发，这里只记录组合串状态。
+      // 若两个通道都派发，同一批按键会被打两遍，表现为漏字/串字。
       const handleCompositionUpdate = (event: CompositionEvent) => {
         const data = (event.data ?? '').toString()
-        if (!data) return
-        const prefix = commonPrefixLength(lastComposition, data)
-        const removed = lastComposition.length - prefix
-        for (let i = 0; i < removed; i++) dispatchChar('Backspace')
-        for (const ch of data.slice(prefix)) {
-          if (/[A-Za-z0-9 ]/.test(ch)) dispatchChar(ch)
-        }
         lastComposition = data
       }
 
       const handleCompositionEnd = (event: CompositionEvent) => {
         const data = event.data ?? ''
         isComposing = false
-        // 组合串里若还有没派发出去的英文（部分输入法只在 end 时给全量串），补一次
-        if (data && data !== lastComposition) {
-          const prefix = commonPrefixLength(lastComposition, data)
-          for (const ch of data.slice(prefix)) {
-            if (/[A-Za-z0-9 ]/.test(ch)) dispatchChar(ch)
-          }
-        }
         lastComposition = ''
+        // 组合提交后输入框里的文本由 input 通道负责，这里同步缓冲，避免收尾时被当成退格
+        lastValue = hiddenInput.value ?? ''
         // 中文等非英文组合输入上屏时提示切换英文输入法
         if (/[^\x20-\x7E]/.test(data)) {
           Toast.warning('请切换到英文输入')
           resetBuffer()
+        } else if (data) {
+          // 输入法用"结束组合"来代替空格上屏，这里补一次空格，让单词能顺利切到下一个
+          confirmByCompositionEnd()
         }
       }
 
@@ -464,7 +526,7 @@ export function useStartKeyboardEventListener() {
             return
           }
           e.preventDefault()
-          markTypingHandled(e.key)
+          if (!(e as any).__twSynthetic) markTypingHandled(e.key)
           emitter.emit(EventKey.onTyping, e)
         } else {
           emitter.emit(EventKey.keydown, e)
