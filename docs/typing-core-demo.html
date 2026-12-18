@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Typing Core</title>
+<style>
+  body{margin:0;height:100vh;display:grid;place-items:center;background:#f5f6f8;
+       font-family:ui-monospace,Menlo,Consolas,monospace;-webkit-user-select:none;user-select:none}
+  #app{text-align:center}
+  #word{font-size:56px;letter-spacing:4px;color:#222}
+  #word .ok{color:#18a058}
+  #word .bad{color:#d03050}
+  #word .rest{color:#999}
+  #hint{margin-top:24px;color:#888;font-size:14px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="word"></div>
+  <div id="hint">点一下这里开始打字</div>
+</div>
+<script>
+const WORDS = ['character', 'point of view', 'ups and downs', 'relate']
+const IGNORE_CASE = true
+
+let wordIndex = 0
+let input = ''        // 只存"正确"的字符
+let wrongChar = ''    // 最后一个错误字符
+let locked = false
+let completedAt = 0
+
+const wordEl = document.getElementById('word')
+
+/* ================= 视图 ================= */
+function render() {
+  const target = WORDS[wordIndex]
+  const ok = input.split('').map(c => `<span class="ok">${c}</span>`).join('')
+  const bad = wrongChar ? `<span class="bad">${wrongChar}</span>` : ''
+  const rest = target.slice(input.length + wrongChar.length)
+    .split('').map(c => `<span class="rest">${c === ' ' ? '␣' : c}</span>`).join('')
+  wordEl.innerHTML = ok + bad + rest
+}
+function unlock() { locked = false }
+
+/* ================= 状态机 ================= */
+function pushChar(ch) {
+  const target = WORDS[wordIndex]
+  if (ch === ' ') {
+    lastSpaceAt = Date.now()
+    if (locked) return onSpace()               // 词已打完 → 空格是"切词"键
+    if (target[input.length] !== ' ') return   // 目标这一位不是空格 → 无效
+    // 目标这一位就是空格（point of view）：空格当普通字符吃掉，继续往后打
+  }
+  if (locked) return
+
+  const pos = input.length
+  const targetChar = target[pos]
+  if (targetChar === undefined) return
+
+  // 大小写按目标归位（输入法句首自动大写的克星）
+  let letter = ch
+  if (/[A-Za-z]/.test(ch) && /[A-Za-z]/.test(targetChar)) {
+    letter = targetChar === targetChar.toLowerCase() ? ch.toLowerCase() : ch.toUpperCase()
+  }
+
+  const same = IGNORE_CASE
+    ? letter.toLowerCase() === targetChar.toLowerCase()
+    : letter === targetChar
+
+  if (same) {
+    input += letter
+    if (input.length === target.length) {     // 打完全词 → 立即过关（等空格推进）
+      locked = true
+      completedAt = Date.now()
+    }
+  } else {
+    wrongChar = letter
+    setTimeout(() => { wrongChar = ''; render() }, 500)  // 红字 500ms 后自动消失
+  }
+  render()
+}
+
+function onSpace() {
+  if (!locked) return
+  if (Date.now() - completedAt < 200) return   // 冷却，防一次空格跳两词
+  wordIndex = (wordIndex + 1) % WORDS.length
+  input = ''; wrongChar = ''; locked = false
+  render()
+}
+
+function backspace(nextValue) {
+  if (wrongChar) wrongChar = ''
+  else if (typeof nextValue === 'string') input = nextValue
+  else input = input.slice(0, -1)
+  locked = false
+  render()
+}
+
+/* ================= 采集层 ================= */
+const hidden = document.createElement('input')
+hidden.type = 'password'          // ← 直通英文字符，不组拼音、不自动大写、不吃空格
+hidden.inputMode = 'latin'
+hidden.autocomplete = 'off'
+hidden.autocapitalize = 'off'
+hidden.setAttribute('autocorrect', 'off')
+hidden.spellcheck = false
+hidden.tabIndex = -1
+hidden.setAttribute('aria-hidden', 'true')
+Object.assign(hidden.style, {
+  position: 'fixed', top: '50vh', left: '50vw', width: '1px', height: '1px',
+  opacity: '0', pointerEvents: 'none', zIndex: '-1',
+})
+document.body.appendChild(hidden)
+
+const handled = new Set()   // 已被 keydown 消费
+const echoed = new Set()    // 刚由差分派发（回声抑制）
+
+function markHandled(k) { if (!k) return; handled.add(k); setTimeout(() => handled.delete(k), 60) }
+function markEcho(k)    { if (!k) return; echoed.add(k);  setTimeout(() => echoed.delete(k), 12) }
+
+let lastValue = ''
+let lastSpaceAt = 0
+
+function dispatchChar(ch) {
+  if (!ch) return
+  if (handled.has(ch)) return                        // keydown 已经给过（含退格），不重复
+  if (ch === ' ') lastSpaceAt = Date.now()
+  else markEcho(ch)
+  ch === 'Backspace' ? backspace() : pushChar(ch)
+}
+
+function commonPrefix(a, b) {
+  let i = 0
+  while (i < a.length && i < b.length && a.charCodeAt(i) === b.charCodeAt(i)) i++
+  return i
+}
+
+function applyValueDiff(value) {
+  if (value === lastValue) return
+  const prefix = commonPrefix(lastValue, value)
+  const removed = lastValue.length - prefix
+  for (let i = 0; i < removed; i++) dispatchChar('Backspace')
+
+  const chars = value.slice(prefix).split('').filter(c => /[A-Za-z0-9 .,'\-]/.test(c))
+  lastValue = value                     // 只推进基线，绝不清空输入框
+
+  if (chars.length > 1) chars.forEach(c => pushChar(c))   // 整串提交 → 逐个上屏
+  else if (chars.length === 1) dispatchChar(chars[0])
+}
+
+hidden.addEventListener('input', () => applyValueDiff(hidden.value), { capture: true })
+
+let isComposing = false
+hidden.addEventListener('compositionstart', () => { isComposing = true })
+hidden.addEventListener('compositionend', e => {
+  isComposing = false
+  lastValue = hidden.value
+  const data = e.data ?? ''
+  if (!/^[\x20-\x7E]*$/.test(data)) {       // 中文等非英文字符：提示并丢弃
+    console.warn('请切换到英文输入')
+    hidden.value = ''; lastValue = ''
+    return
+  }
+  if (data) {                                // 用"结束组合"当空格上屏 → 补一个空格
+    setTimeout(() => {
+      if (Date.now() - lastSpaceAt < 250) return
+      if (hidden.value.endsWith(' ')) return
+      dispatchChar(' ')
+      lastValue = hidden.value
+    }, 220)
+  }
+})
+
+/* 物理键盘 */
+const TYPING_CODES = new Set(['Slash','Quote','Comma','BracketLeft','BracketRight',
+  'Period','Minus','Equal','Semicolon','Space','Backspace'])
+
+window.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.altKey || e.metaKey) return
+  if (echoed.has(e.key)) return                    // 差分刚派发过
+  if (!hidden.contains(document.activeElement)) hidden.focus()
+
+  const isTyping =
+    (e.keyCode >= 65 && e.keyCode <= 90) ||
+    (e.keyCode >= 48 && e.keyCode <= 57) ||
+    (e.keyCode >= 96 && e.keyCode <= 105) ||
+    TYPING_CODES.has(e.code) || e.key === 'Backspace' || e.keyCode === 8 ||
+    e.keyCode === 229
+  if (!isTyping) return
+
+  if (e.keyCode === 229 && !/^[\x20-\x7E]$/.test(e.key)) {
+    e.preventDefault();                            // 软键盘/组合输入：交给 input 通道
+    return                                         // 必须拦，否则空格会点按钮
+  }
+
+  e.preventDefault()
+  markHandled(e.key)
+  if (e.code === 'Backspace' || e.key === 'Backspace') backspace()
+  else pushChar(e.key)
+}, { capture: true })
+
+/* 焦点：点页面即聚焦；有实体键盘时轮询保活 */
+document.addEventListener('click', () => {
+  hidden.focus()
+  setTimeout(() => hidden.focus(), 160)
+})
+setInterval(() => {
+  const a = document.activeElement
+  if (a && a.closest && a.closest('input,textarea,select,[contenteditable="true"]')) return
+  if (document.querySelector('[role="dialog"],dialog[open]')) return
+  if (hidden !== document.activeElement) hidden.focus()
+}, 800)
+
+render()
+</script>
+</body>
+</html>
