@@ -283,7 +283,7 @@ export interface TTsPlayOptions {
 // 浏览器内置 speechSynthesis 在部分环境（无语音包、精简版系统）完全无声，
 // 因此网页端与 APK 统一改为「在线音源优先 + 系统语音兜底」，
 // 并按可用性在多个免费平台之间轮换，避免单一平台限流。
-export type TtsRemoteId = 'youdao' | 'baidu' | 'sogou' | 'google'
+export type TtsRemoteId = 'microsoft' | 'youdao' | 'baidu' | 'sogou' | 'google'
 
 interface TtsRemoteProvider {
   id: TtsRemoteId
@@ -293,7 +293,24 @@ interface TtsRemoteProvider {
   build: (text: string, opts: { type: 1 | 2; lang: string; spd: number }) => string
 }
 
+/** 服务端 /api/tts 是否可用：静态导出的 APK 里没有 Nitro，只能走在线直链 */
+function canUseServerTts() {
+  if (typeof window === 'undefined') return false
+  const cap = (globalThis as any).Capacitor
+  if (cap?.isNativePlatform?.()) return false
+  if (location.protocol === 'file:' || location.protocol === 'capacitor:') return false
+  return true
+}
+
 export const TTS_REMOTE_PROVIDERS: TtsRemoteProvider[] = [
+  {
+    // 微软神经语音：音质和连读最自然，但只有带 Nitro 服务端的网页/EXE 能走
+    id: 'microsoft',
+    label: '微软',
+    maxChars: 2000,
+    build: (text, o) =>
+      `/api/tts?text=${encodeURIComponent(text)}&lang=${o.lang}&rate=${(o.spd / 3).toFixed(2)}`,
+  },
   {
     id: 'youdao',
     label: '有道',
@@ -380,7 +397,10 @@ function buildTtsQueue(text: string, settingStore: ReturnType<typeof useSettingS
 
   const now = Date.now()
   const healthy = TTS_REMOTE_PROVIDERS.filter(
-    p => (ttsFailUntil.get(p.id) ?? 0) < now && (!p.maxChars || text.length <= p.maxChars)
+    p =>
+      (p.id !== 'microsoft' || canUseServerTts()) &&
+      (ttsFailUntil.get(p.id) ?? 0) < now &&
+      (!p.maxChars || text.length <= p.maxChars)
   ).map(p => p.id)
 
   if (source === 'custom') {
@@ -407,7 +427,17 @@ function buildTtsQueue(text: string, settingStore: ReturnType<typeof useSettingS
     return [...pool.slice(start), ...pool.slice(0, start)]
   })()
   const rest = TTS_REMOTE_PROVIDERS.map(p => p.id).filter(id => !ordered.includes(id))
-  return [...ordered, ...rest, 'system']
+  const queue = [...ordered, ...rest, 'system']
+
+  // 有服务端时把微软顶到最前：音质最好，且不需要跨域直连第三方
+  if (canUseServerTts() && healthy.includes('microsoft')) {
+    const at = queue.indexOf('microsoft')
+    if (at > 0) {
+      queue.splice(at, 1)
+      queue.unshift('microsoft')
+    }
+  }
+  return queue
 }
 
 function buildCustomTtsUrl(text: string, settingStore: ReturnType<typeof useSettingStore>) {
